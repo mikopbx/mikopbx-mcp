@@ -22,15 +22,14 @@ Supported versions: the latest 1.x release.
 
 1. **Use a dedicated API key with `read` only on the paths you need.** The list is in the README.
    `check_connection` shows what the key can read.
-2. **`read` on `/api/v3/sip` includes reading SIP passwords** (`sip/{id}:getSecret`) through the API.
-   This server never calls it and hides secret fields in every response, but anyone holding the key could.
-   Leave the path out if you don't need phone status and SIP attack reports.
+2. **This server never asks the PBX for SIP passwords** and hides secret fields in every response.
+   Leave `/api/v3/sip` out if you don't need phone status and SIP attack reports.
 3. **Never give `write` on `/api/v3/system`.** In MikoPBX it includes running shell commands on the PBX.
    This server never needs it.
 4. **Do not run the server on the PBX itself.** MikoPBX treats requests from `127.0.0.1` as trusted and skips
    authentication and key rights for them.
 5. **Keep write tools off** unless you need them, and enable only the areas you need
-   (`MIKOPBX_ENABLE_WRITE=queues`). Try changes with `dry_run` first. Set `MIKOPBX_AUDIT_LOG` to keep a record.
+   (`MIKOPBX_ENABLE_WRITE=queues`). The areas are `employees`, `queues`, `routes`, `schedule`, `security`. Try changes with `dry_run` first. Set `MIKOPBX_AUDIT_LOG` to keep a record.
 6. **Verify the PBX certificate.** Prefer `MIKOPBX_CA_CERT` over `MIKOPBX_INSECURE_TLS=true`.
 
 ## Things to know
@@ -43,6 +42,10 @@ Supported versions: the latest 1.x release.
   MikoPBX's recording links contain a token and work **without authentication** for about an hour after the last
   use, so anyone who gets a link can play the file in that time. Recording calls may need consent under your
   local law.
+- **PBX logs are sensitive and written partly by outsiders.** `list_pbx_logs` and `read_pbx_log` are off unless
+  `MIKOPBX_ALLOW_LOGS=true`. Logs hold phone numbers, IP addresses and SIP messages; text that looks like a password
+  or digest is masked, but do not rely on that for every format. `read_pbx_log` needs `write` on `/api/v3/syslog`;
+  this server only reads logs and never deletes or changes them.
 - **Secrets in responses** (SIP passwords, keys, tokens) are replaced with `[hidden]`. `create_employee`
   generates a SIP password and never returns it.
 - **HTTP mode**: the token in the URL (`/mcp/<token>`) or in `Authorization: Bearer` is the only protection.

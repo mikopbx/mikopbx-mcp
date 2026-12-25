@@ -16,12 +16,19 @@ export const READ_PATHS: PathNeed[] = [
     path: "/api/v3/extensions",
     probe: "/extensions",
     query: { limit: 1 },
-    tools: ["list_extensions", "get_missed_calls", "get_sip_auth_failures"],
+    tools: [
+      "list_extensions",
+      "get_missed_calls",
+      "get_sip_auth_failures",
+      "get_call_report",
+      "trace_incoming_call",
+      "trace_outbound_call",
+    ],
   },
   {
     path: "/api/v3/cdr",
     probe: "/cdr:getMetadata",
-    tools: ["get_call_history", "get_missed_calls", "get_call_stats_by_provider", "get_call_recording"],
+    tools: ["get_call_history", "get_missed_calls", "get_call_stats_by_provider", "get_call_report", "get_call_recording"],
   },
   { path: "/api/v3/pbx-status", probe: "/pbx-status:getActiveCalls", tools: ["get_active_calls"] },
   {
@@ -29,25 +36,30 @@ export const READ_PATHS: PathNeed[] = [
     probe: "/providers:getStatuses",
     tools: ["get_provider_statuses", "get_trunk_history", "get_system_health"],
   },
-  { path: "/api/v3/incoming-routes", probe: "/incoming-routes", tools: ["list_incoming_routes"] },
+  { path: "/api/v3/incoming-routes", probe: "/incoming-routes", tools: ["list_incoming_routes", "trace_incoming_call"] },
   { path: "/api/v3/call-queues", probe: "/call-queues", tools: ["list_call_queues"] },
   { path: "/api/v3/ivr-menu", probe: "/ivr-menu", tools: ["list_ivr_menus"] },
-  { path: "/api/v3/outbound-routes", probe: "/outbound-routes", tools: ["list_outbound_routes"] },
+  { path: "/api/v3/outbound-routes", probe: "/outbound-routes", tools: ["list_outbound_routes", "trace_outbound_call"] },
   { path: "/api/v3/off-work-times", probe: "/off-work-times", tools: ["get_work_schedule"] },
-  { path: "/api/v3/sip", probe: "/sip:getStatuses", tools: ["get_online_phones", "get_sip_auth_failures", "get_system_health"] },
+  { path: "/api/v3/sip", probe: "/sip:getStatuses", tools: ["get_online_phones", "get_phone_history", "get_sip_auth_failures", "get_system_health"],
+  },
   { path: "/api/v3/firewall", probe: "/firewall:getBannedIps", tools: ["get_sip_auth_failures", "get_system_health"] },
   { path: "/api/v3/fail2ban", probe: "/fail2ban", tools: ["get_sip_auth_failures"] },
   { path: "/api/v3/system", probe: "/system:checkIfNewReleaseAvailable", tools: ["get_system_health"] },
   { path: "/api/v3/sysinfo", probe: "/sysinfo:getInfo", tools: ["get_system_health"] },
   { path: "/api/v3/storage", probe: "/storage:list", tools: ["get_system_health"] },
   { path: "/api/v3/advice", probe: "/advice", tools: ["get_system_health"] },
+  { path: "/api/v3/time-settings", probe: "/time-settings", tools: ["trace_incoming_call"] },
+  { path: "/api/v3/conference-rooms", probe: "/conference-rooms", tools: ["list_conference_rooms"] },
 ];
 
 /** "write" rights each write area needs, in addition to "read". */
 export const WRITE_PATHS: Record<WriteArea, { paths: string[]; tools: string[] }> = {
-  employees: { paths: ["/api/v3/employees"], tools: ["create_employee"] },
+  employees: { paths: ["/api/v3/employees"], tools: ["create_employee", "set_employee_forwarding"] },
   queues: { paths: ["/api/v3/call-queues"], tools: ["add_queue_member", "remove_queue_member"] },
   routes: { paths: ["/api/v3/incoming-routes"], tools: ["set_incoming_route_destination"] },
+  schedule: { paths: ["/api/v3/off-work-times"], tools: ["add_holiday", "delete_schedule_rule"] },
+  security: { paths: ["/api/v3/firewall"], tools: ["unban_ip"] },
 };
 
 export interface PermissionReport {

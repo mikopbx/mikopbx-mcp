@@ -59,10 +59,10 @@ export function registerPrompts(server: McpServer): void {
     ({ number }) =>
       user(
         `Explain step by step what MikoPBX does with a call to ${number}.\n` +
-          "For an incoming call to a company number: use list_incoming_routes to find the rule, get_work_schedule for " +
-          "off-hours rules that apply to it, then follow the destination through list_ivr_menus and list_call_queues.\n" +
-          "For a number dialled by an employee: use list_outbound_routes to find the first matching rule and the provider, " +
-          "and get_provider_statuses to see if that provider is online.\n" +
+          "For an incoming call to a company number: call trace_incoming_call with did set to the number, once for a " +
+          "working moment and once for an off-hours moment (for example a weekday at 12:00 and a Saturday at 20:00).\n" +
+          "For a number dialled by an employee: call trace_outbound_call.\n" +
+          "Report any \"problem\" the trace shows (a queue with no members, a number that does not exist, a provider that is offline).\n" +
           "End with a short plain-language summary, for example: \"Weekdays 9-18 the call rings the Sales queue 2001; " +
           "at other times callers hear the off-hours message.\"",
       ),

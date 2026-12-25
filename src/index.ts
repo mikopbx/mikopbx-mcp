@@ -10,8 +10,10 @@ Configuration is read from environment variables:
   MIKOPBX_URL                 PBX web address, e.g. https://pbx.example.com (required)
   MIKOPBX_API_KEY             API key from System -> API keys (recommended)
   MIKOPBX_LOGIN / _PASSWORD   web admin login instead of an API key
-  MIKOPBX_ENABLE_WRITE        false (default), true, or a list: employees,queues,routes
+  MIKOPBX_ENABLE_WRITE        false (default), true, or a list:
+                              employees,queues,routes,schedule,security
   MIKOPBX_ALLOW_RECORDINGS    true to enable get_call_recording (default false)
+  MIKOPBX_ALLOW_LOGS          true to enable list_pbx_logs and read_pbx_log (default false)
   MIKOPBX_AUDIT_LOG           file to append every change to (JSON lines)
   MIKOPBX_INSECURE_TLS        true to accept a self-signed PBX certificate
   MIKOPBX_CA_CERT             PEM file with the PBX certificate or its CA
@@ -44,7 +46,7 @@ async function main(): Promise<void> {
     throw err;
   }
   const write = config.writeAreas.size ? `write: ${[...config.writeAreas].join(",")}` : "read-only";
-  const mode = `${config.apiKey ? "API key" : "login"}, ${write}${config.allowRecordings ? ", recordings ON" : ""}`;
+  const mode = `${config.apiKey ? "API key" : "login"}, ${write}${config.allowRecordings ? ", recordings ON" : ""}${config.allowLogs ? ", logs ON" : ""}`;
 
   const httpPort = process.env.MCP_HTTP_PORT?.trim();
   if (httpPort) {

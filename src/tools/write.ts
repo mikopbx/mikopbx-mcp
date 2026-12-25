@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { isIP } from "node:net";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -6,6 +7,8 @@ import type { AuditLog, ChangeRecord } from "../audit.js";
 import type { MikoPbxClient } from "../client.js";
 import type { WriteArea } from "../config.js";
 import { InputError, ok, run } from "../util.js";
+import { type Row, text } from "./common.js";
+import { describeScheduleRule } from "./routing.js";
 
 /**
  * Tools that change the PBX. Each area is registered only when
@@ -20,6 +23,11 @@ const dryRun = z
   .boolean()
   .optional()
   .describe("true: only show what would change, change nothing. Use it first and show the result to the user.");
+
+const forwardTarget = z
+  .string()
+  .regex(/^(\+?[0-9]{2,20})?$/)
+  .optional();
 
 interface Queue {
   id: string;
@@ -259,6 +267,201 @@ export function registerWriteTools(
               return { after, result: ok({ rule_id: String(rule_id), before, after }) };
             },
           );
+        }),
+    );
+  }
+  if (areas.has("employees")) {
+    server.registerTool(
+      "set_employee_forwarding",
+      {
+        title: "Change an employee's call forwarding",
+        description:
+          "Set where an employee's calls go when they do not answer, are busy, or their phone is offline, and how long the phone " +
+          "rings first. Only the fields you pass are changed; pass an empty string to turn one forwarding off.",
+        inputSchema: {
+          number: z.string().regex(/^\d{2,8}$/).describe("The employee's internal number, e.g. 203"),
+          no_answer_to: forwardTarget.describe("Forward here when the employee does not answer"),
+          ring_sec: z.number().int().min(3).max(180).optional().describe("Seconds the phone rings before forwarding"),
+          busy_to: forwardTarget.describe("Forward here when the employee is on another call"),
+          offline_to: forwardTarget.describe("Forward here when the phone is not registered"),
+          dry_run: dryRun,
+        },
+        annotations: { ...WRITE, destructiveHint: true, idempotentHint: true },
+      },
+      (args) =>
+        run(async () => {
+          const page = await client.get<{ data: Row[] }>("/employees", { search: args.number, limit: 50 });
+          const found = (page.data ?? []).find((e) => String(e.number) === args.number);
+          if (!found) throw new InputError(`No employee with internal number ${args.number}. Check list_employees.`);
+          const id = encodeURIComponent(String(found.id));
+          const current = await client.get<Row>(`/employees/${id}`);
+          const view = (e: Row) => ({
+            no_answer_to: e.fwd_forwarding ?? "",
+            ring_sec: e.fwd_ringlength,
+            busy_to: e.fwd_forwardingonbusy ?? "",
+            offline_to: e.fwd_forwardingonunavailable ?? "",
+          });
+          const body: Row = {};
+          if (args.no_answer_to !== undefined) body.fwd_forwarding = args.no_answer_to;
+          if (args.ring_sec !== undefined) body.fwd_ringlength = args.ring_sec;
+          if (args.busy_to !== undefined) body.fwd_forwardingonbusy = args.busy_to;
+          if (args.offline_to !== undefined) body.fwd_forwardingonunavailable = args.offline_to;
+          if (!Object.keys(body).length) {
+            throw new InputError("Nothing to change: pass at least one of no_answer_to, ring_sec, busy_to, offline_to.");
+          }
+          const before = view(current);
+          const planned = view({ ...current, ...body });
+          if (JSON.stringify(before) === JSON.stringify(planned)) return ok({ changed: false, employee: args.number, forwarding: before });
+          if (args.dry_run) return ok({ dry_run: true, employee: args.number, name: current.user_username, before, after: planned });
+
+          return change(audit, { tool: "set_employee_forwarding", target: `employee ${args.number}`, before }, async () => {
+            const updated = await client.patch<Row>(`/employees/${id}`, body);
+            const after = view({ ...current, ...body, ...updated });
+            return { after, result: ok({ changed: true, employee: args.number, before, after }) };
+          });
+        }),
+    );
+  }
+
+  if (areas.has("schedule")) {
+    server.registerTool(
+      "add_holiday",
+      {
+        title: "Add a holiday or day off",
+        description:
+          "Add an off-hours rule for a date or a range of dates (whole days): incoming calls then hear the off-hours message, " +
+          "or go to another number. It applies to all incoming routes. Check get_work_schedule first so the day is not added twice.",
+        inputSchema: {
+          name: z.string().min(1).max(100).describe("Name of the rule, e.g. New Year holidays"),
+          date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("First day off, YYYY-MM-DD"),
+          date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Last day off, YYYY-MM-DD (default: the same day)"),
+          forward_to: z
+            .string()
+            .regex(/^[0-9A-Za-z_-]{2,20}$/)
+            .optional()
+            .describe("Send calls to this internal number instead of playing the off-hours message"),
+          sound_file_id: z
+            .string()
+            .max(20)
+            .optional()
+            .describe("Sound file to play (default: the one an existing off-hours rule already plays)"),
+          dry_run: dryRun,
+        },
+        annotations: WRITE,
+      },
+      (args) =>
+        run(async () => {
+          const dateTo = args.date_to ?? args.date_from;
+          for (const d of [args.date_from, dateTo]) {
+            if (Number.isNaN(Date.parse(`${d}T00:00:00Z`))) throw new InputError(`"${d}" is not a real date.`);
+          }
+          if (dateTo < args.date_from) throw new InputError("date_to is before date_from.");
+
+          const body: Row = {
+            name: args.name,
+            description: args.name,
+            calType: "timeframe",
+            date_from: args.date_from,
+            date_to: dateTo,
+            weekday_from: "-1",
+            weekday_to: "-1",
+            time_from: "",
+            time_to: "",
+          };
+          let plan: Row;
+          if (args.forward_to) {
+            const target = await findExtension(client, args.forward_to);
+            body.action = "extension";
+            body.extension = args.forward_to;
+            plan = { action: "send calls to", number: args.forward_to, number_name: target.callerid };
+          } else {
+            let sound = args.sound_file_id;
+            let soundName: string | undefined;
+            if (!sound) {
+              const rules = await client.get<Row[]>("/off-work-times");
+              const withSound = rules.find((r) => r.action === "playmessage" && r.audio_message_id);
+              if (withSound) {
+                const full = await client.get<Row>(`/off-work-times/${encodeURIComponent(String(withSound.id))}`);
+                sound = String(full.audio_message_id ?? "");
+                soundName = text(full.audio_message_id_represent);
+              }
+            }
+            if (!sound) {
+              throw new InputError(
+                "No off-hours message is known: no existing rule plays one. Pass forward_to (an internal number) or sound_file_id.",
+              );
+            }
+            body.action = "playmessage";
+            body.audio_message_id = sound;
+            plan = { action: "play a message and hang up", sound_file_id: sound, sound_file: soundName };
+          }
+          const planned = { name: args.name, dates: `${args.date_from} - ${dateTo}`, ...plan, applies_to: "all incoming routes" };
+          if (args.dry_run) return ok({ dry_run: true, would_create: planned });
+
+          return change(audit, { tool: "add_holiday", target: `off-work rule ${args.date_from}`, before: null }, async () => {
+            const created = await client.post<Row>("/off-work-times", body);
+            const after = { id: created.id, ...planned };
+            return { after, result: ok({ created: true, ...after }) };
+          });
+        }),
+    );
+
+    server.registerTool(
+      "delete_schedule_rule",
+      {
+        title: "Delete an off-hours rule",
+        description:
+          "Delete one off-hours rule (id from get_work_schedule), for example a past holiday. Calls in that time then follow the " +
+          "normal routes. This cannot be undone here: the rule would have to be created again.",
+        inputSchema: {
+          rule_id: z.union([z.string(), z.number()]).describe("Rule id from get_work_schedule"),
+          dry_run: dryRun,
+        },
+        annotations: { ...WRITE, destructiveHint: true },
+      },
+      ({ rule_id, dry_run }) =>
+        run(async () => {
+          const id = encodeURIComponent(String(rule_id));
+          const full = await client.get<Row>(`/off-work-times/${id}`);
+          const list = await client.get<Row[]>("/off-work-times");
+          const item = list.find((r) => String(r.id) === String(rule_id)) ?? full;
+          const before = describeScheduleRule(item, full);
+          if (dry_run) return ok({ dry_run: true, would_delete: before });
+          return change(audit, { tool: "delete_schedule_rule", target: `off-work rule ${String(rule_id)}`, before }, async () => {
+            await client.delete(`/off-work-times/${id}`);
+            return { after: null, result: ok({ deleted: true, rule: before }) };
+          });
+        }),
+    );
+  }
+
+  if (areas.has("security")) {
+    server.registerTool(
+      "unban_ip",
+      {
+        title: "Unban an IP address",
+        description:
+          "Remove an IP address from the PBX firewall ban list (Fail2Ban), for example an office that was banned after wrong " +
+          "SIP passwords. Check get_sip_auth_failures first: an address that keeps guessing passwords should stay banned.",
+        inputSchema: {
+          ip: z.string().min(3).max(45).describe("Banned IP address from get_sip_auth_failures"),
+          dry_run: dryRun,
+        },
+        annotations: { ...WRITE, destructiveHint: true, idempotentHint: true },
+      },
+      ({ ip, dry_run }) =>
+        run(async () => {
+          const address = ip.trim();
+          if (isIP(address) === 0) throw new InputError(`"${ip}" is not an IP address.`);
+          const banned = await client.get<{ items?: Record<string, unknown> | Row[] }>("/firewall:getBannedIps");
+          const items = banned.items ?? {};
+          const list = Array.isArray(items) ? items.map((i) => String(i.ip ?? "")) : Object.keys(items);
+          if (!list.includes(address)) return ok({ changed: false, ip: address, note: "This address is not banned.", banned_now: list });
+          if (dry_run) return ok({ dry_run: true, would_unban: address, banned_now: list });
+          return change(audit, { tool: "unban_ip", target: `ip ${address}`, before: "banned" }, async () => {
+            await client.post("/firewall:unbanIp", { ip: address });
+            return { after: "not banned", result: ok({ changed: true, unbanned: address }) };
+          });
         }),
     );
   }
