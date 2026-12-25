@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
  */
 
 /** Areas that write tools are grouped in; each can be enabled on its own. */
-export const WRITE_AREAS = ["employees", "queues", "routes"] as const;
+export const WRITE_AREAS = ["employees", "queues", "routes", "schedule", "security"] as const;
 export type WriteArea = (typeof WRITE_AREAS)[number];
 
 export interface Config {
@@ -22,6 +22,8 @@ export interface Config {
   writeAreas: ReadonlySet<WriteArea>;
   /** Register get_call_recording (links to call recordings are personal data). */
   allowRecordings: boolean;
+  /** Register list_pbx_logs and read_pbx_log (logs hold numbers, addresses and SIP messages). */
+  allowLogs: boolean;
   /** Skip TLS certificate verification (self-signed PBX certificate). */
   insecureTls: boolean;
   /** PEM bundle to trust in addition to the system CAs. */
@@ -105,6 +107,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     password,
     writeAreas: parseWriteAreas(env.MIKOPBX_ENABLE_WRITE),
     allowRecordings: flag(env.MIKOPBX_ALLOW_RECORDINGS),
+    allowLogs: flag(env.MIKOPBX_ALLOW_LOGS),
     insecureTls: flag(env.MIKOPBX_INSECURE_TLS),
     caCert,
     timeoutMs: positiveInt(env.MIKOPBX_TIMEOUT_MS, 30000),

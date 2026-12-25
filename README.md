@@ -40,6 +40,12 @@ Read tools (always on):
 | `get_sip_auth_failures` | Failed SIP registrations per number and IP, banned IPs, protection settings | `/api/v3/sip`, `/api/v3/firewall`, `/api/v3/fail2ban` |
 | `get_system_health` | One-call overview: version, updates, uptime, load, memory, disks, MikoPBX warnings, trunks, phones | `/api/v3/system`, `/api/v3/sysinfo`, `/api/v3/storage`, `/api/v3/advice`, `/api/v3/providers`, `/api/v3/sip`, `/api/v3/firewall` |
 
+| `get_call_report` | Totals for a period, counted over all its calls: answered and missed, talk time, wait before answer; by day, hour, weekday, employee, destination or DID | `/api/v3/cdr`, `/api/v3/extensions` |
+| `trace_incoming_call` | What the PBX does with an outside call at a given moment: off-hours rule, rules in ring order, what is behind each destination, the default route | `/api/v3/incoming-routes`, `/api/v3/extensions`; also `/api/v3/off-work-times`, `/api/v3/time-settings`, `/api/v3/ivr-menu`, `/api/v3/call-queues`, `/api/v3/employees` for the full picture |
+| `trace_outbound_call` | Which outbound rules a dialled number matches, the number sent to the provider, whether the provider is online | `/api/v3/outbound-routes`, `/api/v3/extensions`; `/api/v3/providers` for provider state |
+| `list_conference_rooms` | Conference rooms; the PIN is never shown | `/api/v3/conference-rooms` |
+| `get_phone_history` | One phone: registration events, availability and network delay per day | `/api/v3/sip` |
+
 `get_system_health` works with fewer rights: parts the key cannot read are marked "no access".
 
 Call recordings, registered **only** when `MIKOPBX_ALLOW_RECORDINGS=true`:
@@ -48,14 +54,26 @@ Call recordings, registered **only** when `MIKOPBX_ALLOW_RECORDINGS=true`:
 |---|---|
 | `get_call_recording` | Listen and download links for one call's recordings |
 
+PBX logs, registered **only** when `MIKOPBX_ALLOW_LOGS=true`:
+
+| Tool | What it does |
+|---|---|
+| `list_pbx_logs` | Log files on the PBX with their size |
+| `read_pbx_log` | The newest lines of one log, filtered by text, level and time window; passwords and digests are masked |
+
+`read_pbx_log` needs `write` on `/api/v3/syslog`; `read` is enough for `list_pbx_logs`. See SECURITY.md.
+
 Write tools, registered **only** for the areas listed in `MIKOPBX_ENABLE_WRITE`. Every write tool
 takes `dry_run: true` to show what would change without changing it. Each real change is logged.
 
 | Area | Tool | What it does | Write right needed |
 |---|---|---|---|
 | `employees` | `create_employee` | New employee with a SIP number; a strong SIP password is generated and not shown to the model | `/api/v3/employees` |
+| `employees` | `set_employee_forwarding` | Forwarding on no answer, busy and offline, and the ring time | `/api/v3/employees` |
 | `queues` | `add_queue_member` / `remove_queue_member` | Change queue membership | `/api/v3/call-queues` |
 | `routes` | `set_incoming_route_destination` | Point an inbound rule to another extension/queue/IVR, optionally change timeout | `/api/v3/incoming-routes` |
+| `schedule` | `add_holiday` / `delete_schedule_rule` | Add a day off (off-hours message or another number) for a date range; delete an off-hours rule | `/api/v3/off-work-times` |
+| `security` | `unban_ip` | Remove an address from the firewall ban list | `/api/v3/firewall` |
 
 Prompts (ready-made requests your client can offer as commands):
 
@@ -71,19 +89,19 @@ Read [SECURITY.md](SECURITY.md) before connecting a production PBX. In short:
 
 1. **Use a dedicated API key with only the paths you need.** In the MikoPBX web interface open
    *System → API keys*, create a key without full permissions and allow `read` on the paths from the table
-   above. All 17 read paths:
+   above. All 19 read paths:
 
    ```
    /api/v3/employees        /api/v3/extensions      /api/v3/cdr            /api/v3/pbx-status
    /api/v3/providers        /api/v3/incoming-routes /api/v3/call-queues    /api/v3/ivr-menu
    /api/v3/outbound-routes  /api/v3/off-work-times  /api/v3/sip            /api/v3/firewall
    /api/v3/fail2ban         /api/v3/system          /api/v3/sysinfo        /api/v3/storage
-   /api/v3/advice
+   /api/v3/advice           /api/v3/time-settings   /api/v3/conference-rooms
    ```
 
    Leave out what you don't need; `check_connection` tells you which tools stop working.
-   - `read` on `/api/v3/sip` also allows reading SIP passwords through the API. This server never asks for them
-     and hides secret fields, but the key itself can. Skip this path if you don't need phone status and SIP attacks.
+   - This server never asks the PBX for SIP passwords and hides secret fields in every response.
+     Skip `/api/v3/sip` if you don't need phone status and SIP attack reports.
    - **Never give `write` on `/api/v3/system`**: it includes running shell commands on the PBX.
    - For write tools, give `write` only on the paths of the areas you enable.
 2. **Write tools are off** unless `MIKOPBX_ENABLE_WRITE` lists their area. Clients also ask you before each tool call.
@@ -100,8 +118,9 @@ Read [SECURITY.md](SECURITY.md) before connecting a production PBX. In short:
 | `MIKOPBX_URL` | yes | PBX web address, e.g. `https://pbx.example.com` |
 | `MIKOPBX_API_KEY` | one of | API key (recommended) |
 | `MIKOPBX_LOGIN` + `MIKOPBX_PASSWORD` | one of | Web admin login instead of a key (full rights; for testing) |
-| `MIKOPBX_ENABLE_WRITE` | no | `false` (default), `true`/`all`, or a list: `employees,queues,routes` |
+| `MIKOPBX_ENABLE_WRITE` | no | `false` (default), `true`/`all`, or a list: `employees,queues,routes,schedule,security` |
 | `MIKOPBX_ALLOW_RECORDINGS` | no | `true` to register `get_call_recording` (default off, see SECURITY.md) |
+| `MIKOPBX_ALLOW_LOGS` | no | `true` to register `list_pbx_logs` and `read_pbx_log` (default off, see SECURITY.md) |
 | `MIKOPBX_AUDIT_LOG` | no | File to append every change to, one JSON line each (created with mode 600). Changes are always logged to stderr too |
 | `MIKOPBX_INSECURE_TLS` | no | `true` to accept the PBX's self-signed certificate (trusted networks only) |
 | `MIKOPBX_CA_CERT` | no | Path to a PEM certificate to trust instead |
@@ -232,6 +251,7 @@ Other HTTP clients can send `Authorization: Bearer <token>` to `https://your-hos
 | Everything works but the key's limits are ignored | The server runs on the PBX (`127.0.0.1` bypasses rights) | Run it on another host |
 | Write tools are missing | They are registered only for listed areas | Set `MIKOPBX_ENABLE_WRITE`, restart the client |
 | `get_call_recording` is missing | Recordings are off by default | Set `MIKOPBX_ALLOW_RECORDINGS=true` |
+| `read_pbx_log` is missing or answers "Access denied" | Logs are off by default; reading needs `write` on `/api/v3/syslog` | Set `MIKOPBX_ALLOW_LOGS=true` and give the key that right |
 | Recording link says not found | Links expire about an hour after the last use, or the file was deleted by retention | Ask again for fresh links |
 | A list ends with `_truncated` | The response hit `MIKOPBX_MAX_RESPONSE_CHARS` | Narrow the period or filter, or raise the limit |
 | No calls for a day you know had calls | Dates are the PBX's local time | Check the PBX time zone in `get_system_health` |

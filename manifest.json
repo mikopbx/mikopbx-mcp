@@ -39,6 +39,7 @@
         "MIKOPBX_INSECURE_TLS": "${user_config.insecure_tls}",
         "MIKOPBX_ENABLE_WRITE": "${user_config.enable_write}",
         "MIKOPBX_ALLOW_RECORDINGS": "${user_config.allow_recordings}",
+        "MIKOPBX_ALLOW_LOGS": "${user_config.allow_logs}",
         "MIKOPBX_AUDIT_LOG": "${user_config.audit_log}"
       }
     }
@@ -117,12 +118,44 @@
       "description": "Calls and talk time per trunk"
     },
     {
+      "name": "get_call_report",
+      "description": "Call totals for a period by day, hour, weekday, employee, destination or DID"
+    },
+    {
+      "name": "trace_incoming_call",
+      "description": "What the PBX does with an incoming call at a given moment"
+    },
+    {
+      "name": "trace_outbound_call",
+      "description": "Which outbound rule and provider a dialled number uses"
+    },
+    {
+      "name": "list_conference_rooms",
+      "description": "Conference rooms"
+    },
+    {
+      "name": "get_phone_history",
+      "description": "Registration history and availability of one phone"
+    },
+    {
       "name": "get_call_recording",
       "description": "Links to a call's recordings (only when turned on)"
     },
     {
+      "name": "list_pbx_logs",
+      "description": "PBX log files (only when logs are turned on)"
+    },
+    {
+      "name": "read_pbx_log",
+      "description": "Read a PBX log with filters (only when logs are turned on)"
+    },
+    {
       "name": "create_employee",
       "description": "Create an employee (only when changes are turned on)"
+    },
+    {
+      "name": "set_employee_forwarding",
+      "description": "Change an employee's call forwarding (only when changes are turned on)"
     },
     {
       "name": "add_queue_member",
@@ -135,6 +168,18 @@
     {
       "name": "set_incoming_route_destination",
       "description": "Change where an inbound rule sends calls (only when changes are turned on)"
+    },
+    {
+      "name": "add_holiday",
+      "description": "Add a holiday or day off (only when changes are turned on)"
+    },
+    {
+      "name": "delete_schedule_rule",
+      "description": "Delete an off-hours rule (only when changes are turned on)"
+    },
+    {
+      "name": "unban_ip",
+      "description": "Unban an IP address (only when changes are turned on)"
     }
   ],
   "prompts": [
@@ -157,7 +202,7 @@
       "arguments": [
         "number"
       ],
-      "text": "Explain step by step what MikoPBX does with a call to ${arguments.number}, using the routing, schedule, IVR and queue tools."
+      "text": "Explain step by step what MikoPBX does with a call to ${arguments.number}, using trace_incoming_call (working time and off hours) or trace_outbound_call."
     }
   ],
   "compatibility": {
@@ -193,13 +238,19 @@
     "enable_write": {
       "type": "string",
       "title": "Allow changes",
-      "description": "false (default), true for all, or a list: employees,queues,routes. The API key also needs 'write' rights.",
+      "description": "false (default), true for all, or a list: employees,queues,routes,schedule,security. The API key also needs 'write' rights.",
       "default": "false"
     },
     "allow_recordings": {
       "type": "boolean",
       "title": "Allow links to call recordings",
       "description": "Recordings are personal data. Links work without signing in for about an hour.",
+      "default": false
+    },
+    "allow_logs": {
+      "type": "boolean",
+      "title": "Allow reading PBX logs",
+      "description": "Logs hold phone numbers, IP addresses and SIP messages. The API key needs 'write' on /api/v3/syslog.",
       "default": false
     },
     "audit_log": {

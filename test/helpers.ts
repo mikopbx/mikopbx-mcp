@@ -46,12 +46,13 @@ export const baseConfig: Config = {
   apiKey: "test-api-key",
   writeAreas: new Set(),
   allowRecordings: false,
+  allowLogs: false,
   insecureTls: false,
   timeoutMs: 5000,
   maxResponseChars: 60000,
 };
 
-export const ALL_WRITE: Partial<Config> = { writeAreas: new Set(["employees", "queues", "routes"] as const) };
+export const ALL_WRITE: Partial<Config> = { writeAreas: new Set(["employees", "queues", "routes", "schedule", "security"] as const) };
 
 export async function connect(config: Partial<Config>, route: Route) {
   const { fetch, requests } = fakeFetch(route);

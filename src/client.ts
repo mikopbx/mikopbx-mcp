@@ -97,6 +97,10 @@ export class MikoPbxClient {
     return this.request<T>("PATCH", path, undefined, body);
   }
 
+  delete<T = unknown>(path: string): Promise<T> {
+    return this.request<T>("DELETE", path);
+  }
+
   async request<T>(
     method: string,
     path: string,
@@ -138,7 +142,7 @@ export class MikoPbxClient {
    * Send once; a GET that fails with 502/503/504 or a dropped connection is
    * sent once more after a short pause, but only if the first try left at
    * least half of the timeout, so a slow PBX does not double the wait.
-   * Changes (POST, PATCH) are never repeated.
+   * Changes (POST, PATCH, DELETE) are never repeated.
    */
   private async sendWithRetry(
     url: string,

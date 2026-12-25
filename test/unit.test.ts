@@ -14,7 +14,7 @@ describe("loadConfig", () => {
     const base = { MIKOPBX_URL: "https://pbx.example.com/", MIKOPBX_API_KEY: "k" };
     expect(loadConfig(base)).toMatchObject({ baseUrl: "https://pbx.example.com", allowRecordings: false });
     expect([...loadConfig(base).writeAreas]).toEqual([]);
-    expect([...loadConfig({ ...base, MIKOPBX_ENABLE_WRITE: "true" }).writeAreas]).toEqual(["employees", "queues", "routes"]);
+    expect([...loadConfig({ ...base, MIKOPBX_ENABLE_WRITE: "true" }).writeAreas]).toEqual(["employees", "queues", "routes", "schedule", "security"]);
     expect([...loadConfig({ ...base, MIKOPBX_ENABLE_WRITE: "no" }).writeAreas]).toEqual([]);
     expect([...loadConfig({ ...base, MIKOPBX_ENABLE_WRITE: "queues, routes" }).writeAreas]).toEqual(["queues", "routes"]);
     expect(() => loadConfig({ ...base, MIKOPBX_ENABLE_WRITE: "queues,phones" })).toThrow(/unknown area "phones"/);

@@ -40,6 +40,12 @@ MCP-сервер для [MikoPBX](https://github.com/mikopbx/Core), открыт
 | `get_sip_auth_failures` | Неудачные SIP-регистрации по номерам и IP, заблокированные IP, настройки защиты | `/api/v3/sip`, `/api/v3/firewall`, `/api/v3/fail2ban` |
 | `get_system_health` | Обзор за один вызов: версия, обновления, аптайм, нагрузка, память, диски, предупреждения MikoPBX, транки, телефоны | `/api/v3/system`, `/api/v3/sysinfo`, `/api/v3/storage`, `/api/v3/advice`, `/api/v3/providers`, `/api/v3/sip`, `/api/v3/firewall` |
 
+| `get_call_report` | Итоги за период по всем звонкам: принятые и пропущенные, время разговоров, ожидание ответа; по дням, часам, дням недели, сотрудникам, назначениям или DID | `/api/v3/cdr`, `/api/v3/extensions` |
+| `trace_incoming_call` | Что АТС сделает с внешним звонком в заданный момент: правило нерабочего времени, правила в порядке вызова, что стоит за каждым назначением, маршрут по умолчанию | `/api/v3/incoming-routes`, `/api/v3/extensions`; для полной картины ещё `/api/v3/off-work-times`, `/api/v3/time-settings`, `/api/v3/ivr-menu`, `/api/v3/call-queues`, `/api/v3/employees` |
+| `trace_outbound_call` | Какие исходящие правила подходят набранному номеру, какой номер уйдёт провайдеру, на связи ли провайдер | `/api/v3/outbound-routes`, `/api/v3/extensions`; состояние провайдера: `/api/v3/providers` |
+| `list_conference_rooms` | Конференц-комнаты; PIN не показывается | `/api/v3/conference-rooms` |
+| `get_phone_history` | Один телефон: события регистрации, доступность и задержка сети по дням | `/api/v3/sip` |
+
 `get_system_health` работает и с меньшими правами: недоступные части помечаются «no access».
 
 Записи разговоров, **только** при `MIKOPBX_ALLOW_RECORDINGS=true`:
@@ -48,14 +54,26 @@ MCP-сервер для [MikoPBX](https://github.com/mikopbx/Core), открыт
 |---|---|
 | `get_call_recording` | Ссылки на прослушивание и скачивание записей одного звонка |
 
+Логи АТС, **только** при `MIKOPBX_ALLOW_LOGS=true`:
+
+| Инструмент | Что делает |
+|---|---|
+| `list_pbx_logs` | Файлы логов на АТС и их размер |
+| `read_pbx_log` | Последние строки одного лога с фильтром по тексту, уровню и времени; пароли и дайджесты скрыты |
+
+Для `read_pbx_log` ключу нужно право `write` на `/api/v3/syslog`, для `list_pbx_logs` хватает `read`. См. SECURITY.md.
+
 Запись, **только** для областей из `MIKOPBX_ENABLE_WRITE`. Каждый инструмент принимает `dry_run: true`
 и тогда только показывает, что изменится. Каждое реальное изменение записывается в журнал.
 
 | Область | Инструмент | Что делает | Право `write` |
 |---|---|---|---|
 | `employees` | `create_employee` | Новый сотрудник с SIP-номером; пароль SIP генерируется и не показывается модели | `/api/v3/employees` |
+| `employees` | `set_employee_forwarding` | Переадресация при неответе, занятости и выключенном телефоне, время вызова | `/api/v3/employees` |
 | `queues` | `add_queue_member` / `remove_queue_member` | Состав очереди | `/api/v3/call-queues` |
 | `routes` | `set_incoming_route_destination` | Перенаправить входящее правило на другой номер/очередь/IVR, сменить таймаут | `/api/v3/incoming-routes` |
+| `schedule` | `add_holiday` / `delete_schedule_rule` | Добавить выходной на дату или период (сообщение или другой номер); удалить правило нерабочего времени | `/api/v3/off-work-times` |
+| `security` | `unban_ip` | Убрать адрес из списка блокировки | `/api/v3/firewall` |
 
 Промпты (готовые запросы, которые клиент показывает как команды):
 
@@ -70,19 +88,19 @@ MCP-сервер для [MikoPBX](https://github.com/mikopbx/Core), открыт
 Перед подключением рабочей АТС прочитайте [SECURITY.md](SECURITY.md). Коротко:
 
 1. **Отдельный API-ключ только с нужными путями.** В веб-интерфейсе MikoPBX: *Система → API-ключи*,
-   создайте ключ без полных прав и дайте `read` на пути из таблицы выше. Все 17 путей чтения:
+   создайте ключ без полных прав и дайте `read` на пути из таблицы выше. Все 19 путей чтения:
 
    ```
    /api/v3/employees        /api/v3/extensions      /api/v3/cdr            /api/v3/pbx-status
    /api/v3/providers        /api/v3/incoming-routes /api/v3/call-queues    /api/v3/ivr-menu
    /api/v3/outbound-routes  /api/v3/off-work-times  /api/v3/sip            /api/v3/firewall
    /api/v3/fail2ban         /api/v3/system          /api/v3/sysinfo        /api/v3/storage
-   /api/v3/advice
+   /api/v3/advice           /api/v3/time-settings   /api/v3/conference-rooms
    ```
 
    Лишнее не давайте; `check_connection` покажет, какие инструменты перестанут работать.
-   - `read` на `/api/v3/sip` позволяет через API читать и SIP-пароли. Сервер их не запрашивает и скрывает
-     секретные поля, но сам ключ это может. Если статус телефонов и SIP-атаки не нужны, этот путь не давайте.
+   - Сервер не запрашивает у АТС SIP-пароли и скрывает секретные поля в каждом ответе.
+     Если статус телефонов и отчёты о SIP-атаках не нужны, путь `/api/v3/sip` не давайте.
    - **Никогда не давайте `write` на `/api/v3/system`**: туда входит выполнение команд оболочки на АТС.
    - Для записи давайте `write` только на пути включённых областей.
 2. **Запись выключена**, пока область не указана в `MIKOPBX_ENABLE_WRITE`. Клиенты ещё и спрашивают перед каждым вызовом.
@@ -99,8 +117,9 @@ MCP-сервер для [MikoPBX](https://github.com/mikopbx/Core), открыт
 | `MIKOPBX_URL` | да | Адрес веб-интерфейса, например `https://pbx.example.com` |
 | `MIKOPBX_API_KEY` | одно из | API-ключ (рекомендуется) |
 | `MIKOPBX_LOGIN` + `MIKOPBX_PASSWORD` | одно из | Логин администратора вместо ключа (полные права; для тестов) |
-| `MIKOPBX_ENABLE_WRITE` | нет | `false` (по умолчанию), `true`/`all` или список: `employees,queues,routes` |
+| `MIKOPBX_ENABLE_WRITE` | нет | `false` (по умолчанию), `true`/`all` или список: `employees,queues,routes,schedule,security` |
 | `MIKOPBX_ALLOW_RECORDINGS` | нет | `true`, чтобы включить `get_call_recording` (по умолчанию выключено, см. SECURITY.md) |
+| `MIKOPBX_ALLOW_LOGS` | нет | `true`, чтобы включить `list_pbx_logs` и `read_pbx_log` (по умолчанию выключено, см. SECURITY.md) |
 | `MIKOPBX_AUDIT_LOG` | нет | Файл, куда дописывается каждое изменение (JSON-строка, права 600). В stderr изменения пишутся всегда |
 | `MIKOPBX_INSECURE_TLS` | нет | `true`, чтобы принять самоподписанный сертификат АТС (только в доверенной сети) |
 | `MIKOPBX_CA_CERT` | нет | Путь к PEM-сертификату, которому доверять |
@@ -157,6 +176,7 @@ MCP-сервер для [MikoPBX](https://github.com/mikopbx/Core), открыт
 | «This server needs MikoPBX 2026.1 or later» | На АТС нет REST API v3 | Обновить MikoPBX |
 | Ограничения ключа не действуют | Сервер запущен на самой АТС | Запустить на другой машине |
 | Нет инструментов записи | Они включаются только для указанных областей | `MIKOPBX_ENABLE_WRITE`, перезапустить клиент |
+| Нет `read_pbx_log` или он отвечает «Access denied» | Логи выключены по умолчанию; для чтения нужен `write` на `/api/v3/syslog` | `MIKOPBX_ALLOW_LOGS=true` и это право у ключа |
 | Нет `get_call_recording` | Записи выключены по умолчанию | `MIKOPBX_ALLOW_RECORDINGS=true` |
 | Ссылка на запись не открывается | Ссылка живёт около часа после последнего обращения, или файл удалён | Запросить ссылки заново |
 | В ответе есть `_truncated` | Ответ упёрся в `MIKOPBX_MAX_RESPONSE_CHARS` | Сузить период или фильтр, или поднять лимит |

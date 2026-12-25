@@ -3,6 +3,25 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `trace_incoming_call`: what the PBX does with an outside call at a given moment. It applies the off-hours rules
+  and the incoming rules the way MikoPBX builds its dialplan and shows what is behind each destination
+  (IVR options, queue members, forwarding, the default route).
+- `trace_outbound_call`: which outbound rules a dialled number matches, the number sent to the provider and the
+  provider's state.
+- `get_call_report`: totals for a period counted over all its calls, grouped by day, hour, weekday, employee,
+  destination or DID.
+- `list_conference_rooms` and `get_phone_history`.
+- `list_pbx_logs` and `read_pbx_log`, registered only with `MIKOPBX_ALLOW_LOGS=true`.
+- Write tools: `set_employee_forwarding` (area `employees`), `add_holiday` and `delete_schedule_rule`
+  (new area `schedule`), `unban_ip` (new area `security`).
+- `check_connection` also checks `/api/v3/time-settings` and `/api/v3/conference-rooms`.
+
+### Changed
+- The `call_route` prompt uses the trace tools instead of asking the model to combine four lists.
+
 ## [1.0.0] - 2026-12-17
 
 First release meant for production use.

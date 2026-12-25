@@ -37,6 +37,17 @@ const calls = process.argv[2]
       ["get_online_phones", {}],
       ["get_sip_auth_failures", {}],
       ["get_system_health", {}],
+      ["get_call_report", { date_from: "2026-12-14", date_to: "2026-12-15", group_by: "employee" }],
+      ["trace_incoming_call", { at: "2026-12-19 20:30" }],
+      ["trace_outbound_call", { number: "89161234567" }],
+      ["list_conference_rooms", {}],
+      ["get_phone_history", { extension: process.env.SMOKE_EXTENSION ?? "201" }],
+      ...(tools.some((t) => t.name === "read_pbx_log")
+        ? [
+            ["list_pbx_logs", {}],
+            ["read_pbx_log", { file: "asterisk/messages", lines: 5 }],
+          ]
+        : []),
       ...(tools.some((t) => t.name === "get_trunk_history")
         ? [["get_trunk_history", { provider_id: process.env.SMOKE_PROVIDER_ID ?? "SIP-TRUNK-34F7CAFE" }]]
         : []),
