@@ -12,6 +12,7 @@ npm run typecheck
 npm test
 npm run build
 npm run handshake    # starts dist/index.js over stdio and lists tools; no PBX needed
+node scripts/owl-smoke.mjs   # Owl mode against a fake station (needs openssl)
 ```
 
 ## A test PBX

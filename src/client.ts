@@ -1,4 +1,5 @@
-import { Agent, fetch as undiciFetch } from "undici";
+import { fetch as undiciFetch, type Agent } from "undici";
+import { createDispatcher } from "./tls.js";
 import { MIN_MIKOPBX_VERSION } from "./version.js";
 
 const OLD_PBX_HINT =
@@ -18,6 +19,7 @@ export type FetchLike = (
     body?: string;
     signal?: AbortSignal;
     dispatcher?: unknown;
+    redirect?: "manual";
   },
 ) => Promise<{ status: number; text(): Promise<string> }>;
 
@@ -70,13 +72,7 @@ export class MikoPbxClient {
     private readonly config: Config,
     fetchImpl?: FetchLike,
   ) {
-    if (config.insecureTls || config.caCert) {
-      this.dispatcher = new Agent({
-        connect: config.insecureTls
-          ? { rejectUnauthorized: false }
-          : { ca: config.caCert },
-      });
-    }
+    this.dispatcher = createDispatcher(config);
     this.fetchImpl = fetchImpl ?? (undiciFetch as unknown as FetchLike);
   }
 

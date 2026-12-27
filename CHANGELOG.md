@@ -17,6 +17,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `list_pbx_logs` and `read_pbx_log`, registered only with `MIKOPBX_ALLOW_LOGS=true`.
 - Write tools: `set_employee_forwarding` (area `employees`), `add_holiday` and `delete_schedule_rule`
   (new area `schedule`), `unban_ip` (new area `security`).
+- Owl mode (`MIKOPBX_OWL_TURN_TOKEN`): serves the tools of ModuleOwlAgent for one chat turn; changes are approved on the PBX.
+- `MIKOPBX_TLS_SPKI_SHA256`: pin the public key of the PBX certificate instead of trusting a CA.
 - `check_connection` also checks `/api/v3/time-settings` and `/api/v3/conference-rooms`.
 
 ### Changed
