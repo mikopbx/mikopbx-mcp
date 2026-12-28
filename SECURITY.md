@@ -30,7 +30,7 @@ Supported versions: the latest 1.x release.
    authentication and key rights for them.
 5. **Keep write tools off** unless you need them, and enable only the areas you need
    (`MIKOPBX_ENABLE_WRITE=queues`). The areas are `employees`, `queues`, `routes`, `schedule`, `security`. Try changes with `dry_run` first. Set `MIKOPBX_AUDIT_LOG` to keep a record.
-6. **Verify the PBX certificate.** Prefer `MIKOPBX_CA_CERT` over `MIKOPBX_INSECURE_TLS=true`.
+6. **Verify the PBX certificate.** Prefer `MIKOPBX_CA_CERT` or `MIKOPBX_TLS_SPKI_SHA256` over `MIKOPBX_INSECURE_TLS=true`.
 
 ## Things to know
 
@@ -51,5 +51,8 @@ Supported versions: the latest 1.x release.
 - **HTTP mode**: the token in the URL (`/mcp/<token>`) or in `Authorization: Bearer` is the only protection.
   Always put the server behind HTTPS, use a long random token, a read-only API key, and treat the connector URL
   like a password. Do not expose the HTTP port to the internet without HTTPS.
+- **Owl mode** (`MIKOPBX_OWL_TURN_TOKEN`): this server only forwards calls to ModuleOwlAgent with a token of one chat turn. The module
+  decides which tools exist, asks the administrator to approve changes and masks secrets. When the administrator enables terminal
+  mode there, the tools include a root shell on the PBX. The token is never logged and never follows a redirect.
 - **Logs** go to stderr. Changes are logged with before and after values; secrets are hidden there too.
   The audit file is created with mode 600.

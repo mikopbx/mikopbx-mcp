@@ -28,6 +28,10 @@ export interface Config {
   insecureTls: boolean;
   /** PEM bundle to trust in addition to the system CAs. */
   caCert?: string;
+  /** "sha256:<hex>" of the certificate's public key: checked instead of the CA chain. */
+  tlsSpkiSha256?: string;
+  /** Owl mode (src/owl.ts): token of one chat turn of ModuleOwlAgent. */
+  owlTurnToken?: string;
   timeoutMs: number;
   /** Largest tool response, in characters; longer lists are cut. */
   maxResponseChars: number;
@@ -87,7 +91,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const apiKey = env.MIKOPBX_API_KEY?.trim() || undefined;
   const login = env.MIKOPBX_LOGIN?.trim() || undefined;
   const password = env.MIKOPBX_PASSWORD || undefined;
-  if (!apiKey && !(login && password)) {
+  const owlTurnToken = env.MIKOPBX_OWL_TURN_TOKEN?.trim() || undefined;
+  if (owlTurnToken && !/^owl_t_[A-Za-z0-9_-]{16,}$/.test(owlTurnToken)) {
+    throw new ConfigError("MIKOPBX_OWL_TURN_TOKEN is not a turn token of the Owl module.");
+  }
+  if (!owlTurnToken && !apiKey && !(login && password)) {
     throw new ConfigError("Set MIKOPBX_API_KEY (recommended) or both MIKOPBX_LOGIN and MIKOPBX_PASSWORD.");
   }
 
@@ -100,16 +108,27 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     }
   }
 
+  const tlsSpkiSha256 = env.MIKOPBX_TLS_SPKI_SHA256?.trim().toLowerCase() || undefined;
+  if (tlsSpkiSha256 && !/^sha256:[0-9a-f]{64}$/.test(tlsSpkiSha256)) {
+    throw new ConfigError("MIKOPBX_TLS_SPKI_SHA256 must look like sha256:<64 hex digits>.");
+  }
+  if (tlsSpkiSha256 && url.protocol !== "https:") {
+    throw new ConfigError("MIKOPBX_TLS_SPKI_SHA256 needs an https:// MIKOPBX_URL.");
+  }
+
   return {
     baseUrl: url.origin + url.pathname.replace(/\/+$/, ""),
     apiKey,
     login,
     password,
-    writeAreas: parseWriteAreas(env.MIKOPBX_ENABLE_WRITE),
+    // In Owl mode changes go through the station's approval flow only.
+    writeAreas: owlTurnToken ? new Set() : parseWriteAreas(env.MIKOPBX_ENABLE_WRITE),
     allowRecordings: flag(env.MIKOPBX_ALLOW_RECORDINGS),
     allowLogs: flag(env.MIKOPBX_ALLOW_LOGS),
     insecureTls: flag(env.MIKOPBX_INSECURE_TLS),
     caCert,
+    tlsSpkiSha256,
+    owlTurnToken,
     timeoutMs: positiveInt(env.MIKOPBX_TIMEOUT_MS, 30000),
     maxResponseChars: positiveInt(env.MIKOPBX_MAX_RESPONSE_CHARS, 60000, 2000),
     auditLog: env.MIKOPBX_AUDIT_LOG?.trim() || undefined,

@@ -2,6 +2,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { startHttp } from "./http.js";
+import { createOwlServer, OwlError } from "./owl.js";
 import { createServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
 
 const HELP = `${SERVER_NAME} ${SERVER_VERSION}: MCP server for MikoPBX (REST API v3)
@@ -17,9 +18,11 @@ Configuration is read from environment variables:
   MIKOPBX_AUDIT_LOG           file to append every change to (JSON lines)
   MIKOPBX_INSECURE_TLS        true to accept a self-signed PBX certificate
   MIKOPBX_CA_CERT             PEM file with the PBX certificate or its CA
+  MIKOPBX_TLS_SPKI_SHA256     sha256:<hex> of the PBX certificate's public key, checked instead of the CA
   MIKOPBX_TIMEOUT_MS          request timeout (default 30000)
   MIKOPBX_MAX_RESPONSE_CHARS  largest tool response (default 60000)
   MCP_HTTP_PORT, MCP_HTTP_TOKEN, MCP_HTTP_HOST   serve Streamable HTTP instead of stdio
+  MIKOPBX_OWL_TURN_TOKEN      Owl mode: serve the tools of ModuleOwlAgent for one chat turn (set by owl)
 
 Docs: https://github.com/mikopbx/mikopbx-mcp`;
 
@@ -49,6 +52,20 @@ async function main(): Promise<void> {
   const mode = `${config.apiKey ? "API key" : "login"}, ${write}${config.allowRecordings ? ", recordings ON" : ""}${config.allowLogs ? ", logs ON" : ""}`;
 
   const httpPort = process.env.MCP_HTTP_PORT?.trim();
+  if (config.owlTurnToken) {
+    if (httpPort) fatal("Owl mode works over stdio only: unset MCP_HTTP_PORT.");
+    if (!/^(|0|false|no|off|none)$/i.test(process.env.MIKOPBX_ENABLE_WRITE?.trim() ?? "")) {
+      console.error(`${SERVER_NAME}: MIKOPBX_ENABLE_WRITE is ignored in Owl mode: changes go through the approval on the PBX`);
+    }
+    const owl = await createOwlServer(config).catch((err: unknown) => {
+      if (err instanceof OwlError) fatal(`Owl mode: ${err.message}`);
+      throw err;
+    });
+    if (owl.skipped.length) console.error(`${SERVER_NAME}: replaced by station tools of the same name: ${owl.skipped.join(", ")}`);
+    await owl.server.connect(new StdioServerTransport());
+    console.error(`${SERVER_NAME} ${SERVER_VERSION} connected to ${config.baseUrl} (Owl mode, ${owl.stationTools} station tools, ${owl.ownTools} own read tools)`);
+    return;
+  }
   if (httpPort) {
     const token = process.env.MCP_HTTP_TOKEN?.trim() ?? "";
     if (token.length < 24) fatal("MCP_HTTP_TOKEN must be set (at least 24 characters) when MCP_HTTP_PORT is used.");

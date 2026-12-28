@@ -124,9 +124,11 @@ Read [SECURITY.md](SECURITY.md) before connecting a production PBX. In short:
 | `MIKOPBX_AUDIT_LOG` | no | File to append every change to, one JSON line each (created with mode 600). Changes are always logged to stderr too |
 | `MIKOPBX_INSECURE_TLS` | no | `true` to accept the PBX's self-signed certificate (trusted networks only) |
 | `MIKOPBX_CA_CERT` | no | Path to a PEM certificate to trust instead |
+| `MIKOPBX_TLS_SPKI_SHA256` | no | `sha256:<64 hex>` of the certificate's public key (SPKI). The PBX certificate is checked against it instead of the CA chain; any other certificate is refused |
 | `MIKOPBX_TIMEOUT_MS` | no | Request timeout, default 30000 |
 | `MIKOPBX_MAX_RESPONSE_CHARS` | no | Largest tool response, default 60000. Longer lists are shortened with a note on how many were left out |
 | `MCP_HTTP_PORT`, `MCP_HTTP_TOKEN`, `MCP_HTTP_HOST` | no | Run as an HTTP server instead of stdio (see ChatGPT) |
+| `MIKOPBX_OWL_TURN_TOKEN` | no | Switches to [Owl mode](#owl-mode); set by the `owl` program |
 
 `npx mikopbx-mcp --help` prints the same list. Times in call records are the PBX's local time.
 Dates are passed as `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
@@ -240,6 +242,19 @@ In ChatGPT add a connector with URL `https://your-host/mcp/<MCP_HTTP_TOKEN>` and
 the token in the path is the secret, so treat the URL like a password and use a read-only API key.
 Other HTTP clients can send `Authorization: Bearer <token>` to `https://your-host/mcp` instead.
 `GET /health` answers `ok` for monitoring.
+
+## Owl mode
+
+[ModuleOwlAgent](https://github.com/mikopbx) ("Owl") puts a chat with your own coding agent into the MikoPBX web interface. Its `owl`
+program starts this server for each chat turn and sets `MIKOPBX_OWL_TURN_TOKEN` (a token that dies with the turn), `MIKOPBX_URL`
+and `MIKOPBX_TLS_SPKI_SHA256`. You don't need to configure anything here yourself. In this mode:
+
+- The tools come from the module (0.2.0 or later) and run on the PBX. What they may do, including terminal access, is decided by
+  the administrator there. A change answers `pending_confirmation` until the administrator approves it in the web interface.
+- No API key is needed. With `MIKOPBX_API_KEY` this server's own read tools are added; if a name exists on both sides, the
+  module's tool wins.
+- This server's own write tools are never registered, whatever `MIKOPBX_ENABLE_WRITE` says.
+- stdio only.
 
 ## Troubleshooting
 
