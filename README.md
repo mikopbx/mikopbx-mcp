@@ -303,13 +303,15 @@ claude mcp add --transport stdio \
 ### ChatGPT (developer mode) and other remote clients
 
 ChatGPT connects to remote MCP servers over HTTPS. Run the server in HTTP mode behind HTTPS
-(reverse proxy or tunnel):
+(reverse proxy or tunnel). Build from source as described under [Install](#install) and run from the checkout:
 
 ```bash
 export MCP_HTTP_TOKEN=$(openssl rand -hex 24); echo "$MCP_HTTP_TOKEN"
 MIKOPBX_URL=https://pbx.example.com MIKOPBX_API_KEY=your-read-only-key \
-  MCP_HTTP_PORT=8080 npx -y mikopbx-mcp
+  MCP_HTTP_PORT=8080 node dist/index.js
 ```
+
+Once the npm package is published, you can replace `node dist/index.js` with `npx -y mikopbx-mcp`.
 
 In ChatGPT add a connector with URL `https://your-host/mcp/<MCP_HTTP_TOKEN>` and *No authentication*:
 the token in the path is the secret, so treat the URL like a password and use a read-only API key.

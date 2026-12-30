@@ -28,7 +28,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.meta.outputs.version }}
+      npm_package: ${{ steps.meta.outputs.npm_package }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -45,7 +45,8 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
             echo "::error::Run by hand only from main"; exit 1
           fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          NAME=$(node -p 'require("./package.json").name')
+          echo "npm_package=$NAME@$VERSION" >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
@@ -110,7 +111,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: The npm package must be available
         env:
-          PACKAGE: mikopbx-mcp@${{ needs.verify.outputs.version }}
+          PACKAGE: ${{ needs.verify.outputs.npm_package }}
         run: |
           for _ in 1 2 3 4 5 6; do
             if [ -n "$(npm view "$PACKAGE" version 2>/dev/null)" ]; then exit 0; fi
