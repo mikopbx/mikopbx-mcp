@@ -123,8 +123,14 @@ export function probeModules(client: MikoPbxClient, config: Config, ids: readonl
   return Promise.all(ids.map((id) => probeModule(client, config, id)));
 }
 
-/** Per-request timeout during start-up discovery. */
-const DETECT_TIMEOUT_MS = 5000;
+/**
+ * Per-request timeout of the discovery. The first request with an API key can
+ * take half a minute on a PBX with many keys, so it is longer than the wait
+ * below: the discovery goes on while the server already answers.
+ */
+const DETECT_TIMEOUT_MS = 60_000;
+/** How long start-up waits for the discovery before serving without module tools. */
+const DETECT_WAIT_MS = 5000;
 
 /**
  * Modules to register tools for. MIKOPBX_MODULES as a list is taken as is;
@@ -140,7 +146,7 @@ export async function detectModules(
   const found = new Set<ModuleId>();
   await Promise.all(
     (config.profiles && config.profiles.length > 1 ? config.profiles : [config]).map(async (cfg) => {
-      const client = makeClient({ ...cfg, timeoutMs: Math.min(cfg.timeoutMs, DETECT_TIMEOUT_MS) });
+      const client = makeClient({ ...cfg, timeoutMs: Math.max(cfg.timeoutMs, DETECT_TIMEOUT_MS) });
       try {
         await client.get("/system:ping");
       } catch (err) {
@@ -153,4 +159,31 @@ export async function detectModules(
     }),
   );
   return found;
+}
+
+export interface ModuleDetection {
+  /** Modules found before the wait ran out; the set to start the server with. */
+  found: Set<ModuleId>;
+  /** Set when the PBX had not answered in time: resolves with everything found once it does. */
+  late?: Promise<Set<ModuleId>>;
+}
+
+/**
+ * Start the discovery and wait for it a few seconds only, so a slow PBX does
+ * not hold up the MCP handshake. When it is slower, the server starts without
+ * module tools and the caller registers them when `late` resolves.
+ */
+export async function startModuleDetection(
+  config: Config,
+  waitMs = DETECT_WAIT_MS,
+  makeClient?: (cfg: Config) => MikoPbxClient,
+): Promise<ModuleDetection> {
+  const detection = detectModules(config, makeClient).catch(() => new Set<ModuleId>());
+  let timer: NodeJS.Timeout | undefined;
+  const waited = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), waitMs);
+  });
+  const found = await Promise.race([detection, waited]);
+  clearTimeout(timer);
+  return found ? { found } : { found: new Set(), late: detection };
 }

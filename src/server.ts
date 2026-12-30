@@ -248,7 +248,7 @@ export function createServer(
           const toolsHere = info.tools.every((t) => registered.has(t));
           let note: string | undefined;
           if (probe.state === "available" && !toolsHere) {
-            note = "The module answers, but its tools were not registered at start-up. Restart the MCP server, or set MIKOPBX_MODULES.";
+            note = "The module answers, but its tools are not registered: it was installed after start-up, or the PBX has not answered the start-up check yet. Restart the MCP server, or set MIKOPBX_MODULES.";
           } else if (probe.state === "not_installed") {
             note = `Not installed or switched off. It gives: ${info.gives} Install it in MikoPBX -> Modules -> Marketplace.`;
           } else if (probe.state === "no_access") {
@@ -311,4 +311,18 @@ export function createServer(
   if (modules.size) registerModuleTools(server, client, modules, () => activeConfig(config));
   registerPrompts(server, (tool) => registered.has(tool));
   return server;
+}
+
+/**
+ * Register the tools of modules found after the server started (a slow PBX,
+ * see startModuleDetection). A connected client is told that the tool list changed.
+ * Returns the modules whose tools were added.
+ */
+export function registerLateModules(server: McpServer, client: MikoPbxClient, config: Config, found: ReadonlySet<ModuleId>): ModuleId[] {
+  if (config.toolsets && !config.toolsets.has("modules")) return [];
+  if (config.modules !== undefined && config.modules !== "auto") return [];
+  const has = (name: string) => name in (server as unknown as { _registeredTools: Record<string, unknown> })._registeredTools;
+  const fresh = [...found].filter((id) => !MODULES[id].tools.some(has));
+  if (fresh.length) registerModuleTools(server, client, new Set(fresh), () => activeConfig(config));
+  return fresh;
 }

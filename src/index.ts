@@ -2,10 +2,10 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { ConfigError, loadConfig, readableByOthers } from "./config.js";
 import { createClient } from "./client.js";
-import { detectModules } from "./modules.js";
+import { startModuleDetection } from "./modules.js";
 import { startHttp } from "./http.js";
 import { createOwlServer, OwlError } from "./owl.js";
-import { createServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
+import { createServer, registerLateModules, SERVER_NAME, SERVER_VERSION } from "./server.js";
 
 const HELP = `${SERVER_NAME} ${SERVER_VERSION}: MCP server for MikoPBX (REST API v3)
 
@@ -85,7 +85,10 @@ async function main(): Promise<void> {
       : `${config.baseUrl} (${describe(config)})`;
 
   // Asked once at start-up: which module tools to offer. An unreachable PBX only means no module tools.
-  const modules = await detectModules(config);
+  // A PBX that answers slowly does not hold up the start: its module tools are added when it answers.
+  const detection = await startModuleDetection(config);
+  const modules = detection.found;
+  if (detection.late) console.error(`${SERVER_NAME}: the PBX has not answered the module check yet; module tools will be added when it does`);
   const extras =
     (modules.size ? `, modules: ${[...modules].join(",")}` : "") +
     (config.toolsets ? `, tool groups: ${[...config.toolsets].join(",")}` : "");
@@ -97,12 +100,22 @@ async function main(): Promise<void> {
     if (!Number.isInteger(port) || port < 1 || port > 65535) fatal(`MCP_HTTP_PORT is not a valid port: ${httpPort}`);
     const host = process.env.MCP_HTTP_HOST?.trim() || "127.0.0.1";
     startHttp(config, { port, host, token }, modules);
+    // Every HTTP request builds its server from this set, so later requests get the tools.
+    void detection.late?.then((found) => {
+      for (const id of found) modules.add(id);
+      if (found.size) console.error(`${SERVER_NAME}: module tools added: ${[...found].join(",")}`);
+    });
     console.error(`${SERVER_NAME} ${SERVER_VERSION} listening on http://${host}:${port}/mcp for ${target}${extras}`);
     return;
   }
 
-  const server = createServer(config, createClient(config), undefined, modules);
+  const client = createClient(config);
+  const server = createServer(config, client, undefined, modules);
   await server.connect(new StdioServerTransport());
+  void detection.late?.then((found) => {
+    const added = registerLateModules(server, client, config, found);
+    if (added.length) console.error(`${SERVER_NAME}: module tools added: ${added.join(",")}`);
+  });
   console.error(`${SERVER_NAME} ${SERVER_VERSION} connected to ${target}${extras}`);
 }
 

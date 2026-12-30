@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { AuditLog } from "../src/audit.js";
 import { MikoPbxClient } from "../src/client.js";
+import { createServer } from "../src/server.js";
 import { loadConfig } from "../src/config.js";
-import { detectModules } from "../src/modules.js";
+import { detectModules, startModuleDetection } from "../src/modules.js";
+import { registerLateModules } from "../src/server.js";
 import { callScore, wallClockToUnix, when } from "../src/tools/modules.js";
 import { baseConfig, connect, fakeFetch, fixture, fixtures, NOT_FOUND, type Route } from "./helpers.js";
 
@@ -15,7 +20,7 @@ const VA = "/module-voice-agent";
 
 /** Fixtures plus the given module answers; each test gets its own PBX address so nothing is remembered between tests. */
 const withModules = (extra: Route): Route => (req) => {
-  if (req.method === "GET" && req.path === "/time-settings") return json({ PBXTimezone: "Europe/Moscow" });
+  if (req.method === "GET" && req.path === "/time-settings") return json({ PBXTimezone: "Europe/Moscow", CurrentDateTime: "2026-12-16 12:00:00" });
   return extra(req) ?? fixtures(req);
 };
 let pbxNo = 0;
@@ -57,6 +62,11 @@ describe("module helpers", () => {
     expect(callScore({ ai_result: { quality_score: 0 } })).toBe(0);
     expect(callScore({ ai_result: { quality_score: "72" } })).toBe(72);
     expect(callScore({ ai_result: { quality_score: null }, quality_v2: { employees: [{ score: 40 }, { score: 61 }, { score: null }] } })).toBe(51);
+    // The shape the module returns for most calls: the overall score sits in quality_v2.score.
+    expect(callScore({ ai_result: { quality_score: null }, quality_v2: { score: 47, employees: [] } })).toBe(47);
+    expect(callScore({ ai_result: { quality_score: 90 }, quality_v2: { score: "58", employees: [{ score: 10 }] } })).toBe(58);
+    expect(callScore({ quality_v2: { score: 0 } })).toBe(0);
+    expect(callScore({ quality_v2: { score: null } })).toBeUndefined();
     expect(callScore({ ai_result: {} })).toBeUndefined();
     expect(callScore({})).toBeUndefined();
   });
@@ -104,6 +114,26 @@ describe("module detection", () => {
     expect(requests.every((r) => r.path === "/system:ping")).toBe(true);
   });
 
+  it("does not wait for a slow PBX and reports its modules later", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const { fetch } = fakeFetch((req) => (req.path === `${VA}/calls` ? json({ items: [], total: 0 }) : fixtures(req)));
+    const slow: typeof fetch = async (url, init) => {
+      await gate;
+      return fetch(url, init);
+    };
+    const cfg = { ...baseConfig, ...pbx() };
+    const detection = await startModuleDetection(cfg, 10, (c) => new MikoPbxClient(c, slow));
+    expect([...detection.found]).toEqual([]);
+    expect(detection.late).toBeDefined();
+    release();
+    expect([...(await detection.late!)]).toEqual(["voice-agent"]);
+
+    const fast = await startModuleDetection(cfg, 5000, (c) => new MikoPbxClient(c, fetch));
+    expect([...fast.found]).toEqual(["voice-agent"]);
+    expect(fast.late).toBeUndefined();
+  });
+
   it("asks every PBX of a multi-PBX server", async () => {
     const a = { ...baseConfig, name: "a", baseUrl: "https://a.detect.test" };
     const b = { ...baseConfig, name: "b", baseUrl: "https://b.detect.test" };
@@ -136,6 +166,28 @@ describe("module tools registration", () => {
 
     const off = await connect({ ...pbx(), toolsets: new Set(["calls"] as const) }, fixtures, ["stt"]);
     expect((await off.client.listTools()).tools.map((t) => t.name)).not.toContain("get_call_transcript");
+  });
+
+  it("adds the tools of a module found after start-up, once", async () => {
+    const cfg = { ...baseConfig, ...pbx() };
+    const { fetch } = fakeFetch(fixtures);
+    const pbxClient = new MikoPbxClient(cfg, fetch);
+    const server = createServer(cfg, pbxClient, new AuditLog(undefined, () => {}), new Set(["stt"]));
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "late", version: "0.0.0" });
+    await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+
+    expect(registerLateModules(server, pbxClient, cfg, new Set(["stt", "supervisor"]))).toEqual(["supervisor"]);
+    expect(registerLateModules(server, pbxClient, cfg, new Set(["supervisor"]))).toEqual([]);
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(["get_call_transcript", "list_scored_calls"]));
+    expect(names).not.toContain("list_voice_agent_calls");
+
+    // A list in MIKOPBX_MODULES and a switched-off group are not overridden by what was found.
+    const fixed = createServer({ ...cfg, modules: ["stt"] }, pbxClient);
+    expect(registerLateModules(fixed, pbxClient, { ...cfg, modules: ["stt"] }, new Set(["supervisor"]))).toEqual([]);
+    const off = { ...cfg, toolsets: new Set(["calls"] as const) };
+    expect(registerLateModules(createServer(off, pbxClient), pbxClient, off, new Set(["supervisor"]))).toEqual([]);
   });
 
   it("module tools are read-only and describe their result", async () => {
@@ -241,6 +293,18 @@ describe("call transcripts", () => {
     const res = await call("find_call_transcripts", { number: "9161234567", text: "refund" });
     expect(res.json.calls).toMatchObject([{ linkedid: "mikopbx-1797310800.5" }]);
     expect(requests.filter((r) => r.query.search === "refund").map((r) => r.query.offset)).toEqual(["0", "1"]);
+  });
+
+  it("searches a number in the last week when no dates are given", async () => {
+    const { call, requests } = await connect(pbx(), stt(), ["stt"]);
+    const res = await call("find_call_transcripts", { number: "9161234567" });
+    expect(res.isError).toBe(false);
+    expect(requests.find((r) => r.path === "/cdr")!.query).toMatchObject({ dateFrom: "2026-12-09", search: "9161234567" });
+    expect(res.json.searched_from).toBe("2026-12-09");
+    expect(res.json.note).toContain("last 7 days");
+
+    const dated = await call("find_call_transcripts", { number: "9161234567", date_to: "2026-12-15" });
+    expect(dated.json.searched_from).toBeUndefined();
   });
 
   it("reads one transcript", async () => {

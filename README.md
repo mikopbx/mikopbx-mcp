@@ -190,6 +190,9 @@ ModuleAISupervisor or ModuleCloudAISupervisor) and Voice Agent (`voice-agent`, M
 `check_connection` shows each module as available, not installed, or not readable by the key, with the paths to allow.
 
 - A module installed after the server started appears after a restart of the MCP server.
+- The start-up check waits 5 seconds. A PBX that answers later (the first request with a new API key can take
+  half a minute) gets its module tools added while the server runs; a client that does not reload its tool list
+  needs a restart or `MIKOPBX_MODULES`.
 - If the PBX is not reachable at start-up, no module tools are registered. Set `MIKOPBX_MODULES=stt,supervisor`
   to register them without asking.
 - A key with limited rights gets "access denied" both for a path it may not read and for a module that is not

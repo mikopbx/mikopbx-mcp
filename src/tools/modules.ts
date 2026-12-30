@@ -83,15 +83,39 @@ async function pbxTimeZone(client: MikoPbxClient): Promise<string | undefined> {
   }
 }
 
+/** Days searched by find_call_transcripts when a number is given without dates. */
+const NUMBER_SEARCH_DAYS = 7;
+
+/** The PBX's date that many days ago, "YYYY-MM-DD"; this computer's date when the PBX time cannot be read. */
+async function daysAgo(client: MikoPbxClient, days: number): Promise<string> {
+  let today: string | undefined;
+  try {
+    const t = await client.get<Row>("/time-settings");
+    today = /^\d{4}-\d{2}-\d{2}/.exec(String(t.CurrentDateTime ?? ""))?.[0];
+  } catch {
+    today = undefined;
+  }
+  const base = today ? Date.parse(`${today}T00:00:00Z`) : Date.now();
+  return new Date(base - days * 86_400_000).toISOString().slice(0, 10);
+}
+
 const UTC_NOTE = "The API key cannot read /api/v3/time-settings, so dates were taken and shown as UTC, not PBX local time.";
 
 /** Average of the per-employee scores when the call has no overall one. */
+function numeric(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === "") return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/**
+ * The call's quality score. The module keeps it in quality_v2.score (the one it
+ * sorts and filters by); older analyses have only ai_result.quality_score, and
+ * some only the per-employee scores, which are averaged.
+ */
 export function callScore(item: Row): number | undefined {
-  const ai = (item.ai_result ?? {}) as Row;
-  const direct = Number(ai.quality_score);
-  if (ai.quality_score !== null && ai.quality_score !== undefined && ai.quality_score !== "" && Number.isFinite(direct)) {
-    return direct;
-  }
+  const overall = numeric((item.quality_v2 as Row | undefined)?.score) ?? numeric((item.ai_result as Row | undefined)?.quality_score);
+  if (overall !== undefined) return overall;
   const scores = (((item.quality_v2 as Row | undefined)?.employees ?? []) as Row[])
     .filter((e) => e.score !== null && e.score !== undefined && e.score !== "")
     .map((e) => Number(e.score))
@@ -242,7 +266,7 @@ export function registerModuleTools(
         inputSchema: {
           date_from: dateFrom,
           date_to: dateTo,
-          number: z.string().min(2).max(32).optional().describe("Phone number of a caller, callee or employee (substring match)"),
+          number: z.string().min(2).max(32).optional().describe("Phone number of a caller, callee or employee (substring match). Without dates the last 7 days are searched"),
           text: z.string().min(2).max(256).optional().describe("Words that were said; every word must be present"),
           limit: limit(30, 10),
           offset,
@@ -288,9 +312,17 @@ export function registerModuleTools(
           }
 
           // The module cannot filter by number: take the calls of that number from the call history.
+          // Without dates the PBX would search its whole history, which takes longer than a request may.
+          const defaultFrom = args.date_from || args.date_to ? undefined : await daysAgo(client, NUMBER_SEARCH_DAYS);
           const { calls: history, truncated } = await fetchCalls(
             client,
-            { dateFrom: pbxDate(args.date_from, "date_from"), dateTo: pbxDate(args.date_to, "date_to"), search: args.number, sort: "start", order: "DESC" },
+            {
+              dateFrom: defaultFrom ?? pbxDate(args.date_from, "date_from"),
+              dateTo: pbxDate(args.date_to, "date_to"),
+              search: args.number,
+              sort: "start",
+              order: "DESC",
+            },
             500,
           );
           let candidates = history.filter((c) => (c.totalBillsec ?? 0) > 0);
@@ -320,11 +352,14 @@ export function registerModuleTools(
             total: candidates.length,
             has_more: off + lim < candidates.length,
             calls,
+            searched_from: defaultFrom,
             note: truncated || textScanIncomplete
               ? "Only part of the call history or transcript search was checked. Narrow the period for complete results."
-              : !candidates.length
-                ? "No calls match these filters."
-                : undefined,
+              : defaultFrom
+                ? `No dates were given, so only the last ${NUMBER_SEARCH_DAYS} days were searched. Pass date_from for an earlier period.`
+                : !candidates.length
+                  ? "No calls match these filters."
+                  : undefined,
           });
         }),
     );

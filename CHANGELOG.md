@@ -13,6 +13,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   - AI Supervisor, local or cloud edition: `list_scored_calls` (with a score filter the module lacks),
     `get_call_evaluation` and `get_quality_dashboard`;
   - Voice Agent: `list_voice_agent_calls`, `get_voice_agent_call` and `list_voice_agent_callbacks`.
+- The module check at start-up waits 5 seconds at most: a PBX that answers later gets its module tools added
+  while the server runs (clients are told that the tool list changed).
 - `check_connection` lists these modules: installed, not installed (with what the module gives) or not readable
   by the key, and the API paths to allow.
 - Several PBXs in one server: `MIKOPBX_PROFILES` names a JSON file with them, every tool takes `pbx`, and
