@@ -313,7 +313,7 @@ export function registerModuleTools(
 
           // The module cannot filter by number: take the calls of that number from the call history.
           // Without dates the PBX would search its whole history, which takes longer than a request may.
-          const defaultFrom = args.date_from || args.date_to ? undefined : await daysAgo(client, NUMBER_SEARCH_DAYS);
+          const defaultFrom = from || to ? undefined : await daysAgo(client, NUMBER_SEARCH_DAYS);
           const { calls: history, truncated } = await fetchCalls(
             client,
             {
@@ -332,7 +332,7 @@ export function registerModuleTools(
             let scanned = 0;
             for (let page = 0; page < TRANSCRIPT_SCAN_PAGES && pending.size; page++) {
               const hits = await moduleGet<{ items?: Row[]; pagination?: Row }>("stt", "/call-transcripts", {
-                date_from: from,
+                date_from: from ?? dayBound(defaultFrom, "date_from", false),
                 date_to: to,
                 search: args.text,
                 limit: TRANSCRIPT_SCAN_PAGE,

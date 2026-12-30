@@ -5,7 +5,7 @@ import { createClient } from "./client.js";
 import { startModuleDetection } from "./modules.js";
 import { startHttp } from "./http.js";
 import { createOwlServer, OwlError } from "./owl.js";
-import { createServer, registerLateModules, SERVER_NAME, SERVER_VERSION } from "./server.js";
+import { createServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
 
 const HELP = `${SERVER_NAME} ${SERVER_VERSION}: MCP server for MikoPBX (REST API v3)
 
@@ -109,12 +109,13 @@ async function main(): Promise<void> {
     return;
   }
 
-  const client = createClient(config);
-  const server = createServer(config, client, undefined, modules);
+  const server = createServer(config, createClient(config), undefined, modules);
   await server.connect(new StdioServerTransport());
   void detection.late?.then((found) => {
-    const added = registerLateModules(server, client, config, found);
+    const added = server.registerDetectedModules(found);
     if (added.length) console.error(`${SERVER_NAME}: module tools added: ${added.join(",")}`);
+  }).catch((err: unknown) => {
+    console.error(`${SERVER_NAME}: could not add module tools: ${err instanceof Error ? err.message : String(err)}`);
   });
   console.error(`${SERVER_NAME} ${SERVER_VERSION} connected to ${target}${extras}`);
 }

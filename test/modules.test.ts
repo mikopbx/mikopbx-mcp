@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { AuditLog } from "../src/audit.js";
 import { MikoPbxClient } from "../src/client.js";
 import { createServer } from "../src/server.js";
 import { loadConfig } from "../src/config.js";
 import { detectModules, startModuleDetection } from "../src/modules.js";
-import { registerLateModules } from "../src/server.js";
 import { callScore, wallClockToUnix, when } from "../src/tools/modules.js";
 import { baseConfig, connect, fakeFetch, fixture, fixtures, NOT_FOUND, type Route } from "./helpers.js";
 
@@ -175,19 +175,23 @@ describe("module tools registration", () => {
     const server = createServer(cfg, pbxClient, new AuditLog(undefined, () => {}), new Set(["stt"]));
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "late", version: "0.0.0" });
+    const notified = new Promise<void>((resolve) => {
+      client.setNotificationHandler(ToolListChangedNotificationSchema, () => resolve());
+    });
     await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
 
-    expect(registerLateModules(server, pbxClient, cfg, new Set(["stt", "supervisor"]))).toEqual(["supervisor"]);
-    expect(registerLateModules(server, pbxClient, cfg, new Set(["supervisor"]))).toEqual([]);
+    expect(server.registerDetectedModules(new Set(["stt", "supervisor"]))).toEqual(["supervisor"]);
+    await notified;
+    expect(server.registerDetectedModules(new Set(["supervisor"]))).toEqual([]);
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["get_call_transcript", "list_scored_calls"]));
     expect(names).not.toContain("list_voice_agent_calls");
 
     // A list in MIKOPBX_MODULES and a switched-off group are not overridden by what was found.
     const fixed = createServer({ ...cfg, modules: ["stt"] }, pbxClient);
-    expect(registerLateModules(fixed, pbxClient, { ...cfg, modules: ["stt"] }, new Set(["supervisor"]))).toEqual([]);
+    expect(fixed.registerDetectedModules(new Set(["supervisor"]))).toEqual([]);
     const off = { ...cfg, toolsets: new Set(["calls"] as const) };
-    expect(registerLateModules(createServer(off, pbxClient), pbxClient, off, new Set(["supervisor"]))).toEqual([]);
+    expect(createServer(off, pbxClient).registerDetectedModules(new Set(["supervisor"]))).toEqual([]);
   });
 
   it("module tools are read-only and describe their result", async () => {
@@ -297,9 +301,10 @@ describe("call transcripts", () => {
 
   it("searches a number in the last week when no dates are given", async () => {
     const { call, requests } = await connect(pbx(), stt(), ["stt"]);
-    const res = await call("find_call_transcripts", { number: "9161234567" });
+    const res = await call("find_call_transcripts", { number: "9161234567", text: "refund" });
     expect(res.isError).toBe(false);
     expect(requests.find((r) => r.path === "/cdr")!.query).toMatchObject({ dateFrom: "2026-12-09", search: "9161234567" });
+    expect(requests.find((r) => r.path === STT && r.query.search === "refund")!.query.date_from).toBe("2026-12-09 00:00:00");
     expect(res.json.searched_from).toBe("2026-12-09");
     expect(res.json.note).toContain("last 7 days");
 
@@ -392,7 +397,7 @@ describe("quality scores", () => {
 
   it("finds qualifying scores on later pages even after a higher score", async () => {
     const first = Array.from({ length: 200 }, (_, i) => scored(i + 1, i < 3 ? 40 + i : 59));
-    const second = [scored(201, 60), scored(202, null), scored(203, 75)];
+    const second = [scored(201, null, { quality_v2: { score: 60, employees: [] } }), scored(202, null), scored(203, 75)];
     const { call, requests } = await connect(
       pbx(),
       withModules((req) => {
