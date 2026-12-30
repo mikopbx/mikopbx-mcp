@@ -63,6 +63,21 @@ MCP-сервер для [MikoPBX](https://github.com/mikopbx/Core), открыт
 
 Для `read_pbx_log` ключу нужно право `write` на `/api/v3/syslog`, для `list_pbx_logs` хватает `read`. См. SECURITY.md.
 
+Инструменты модулей, **только** если модуль установлен и включён на АТС (см. [Модули](#модули)):
+
+| Модуль | Инструмент | Что делает | Какой путь API ключ должен читать |
+|---|---|---|---|
+| Распознавание речи | `find_call_transcripts` | Расшифрованные звонки с темой и кратким содержанием: по периоду, номеру или словам из разговора | `/api/v3/module-local-speech-to-text/call-transcripts`; для поиска по номеру ещё `/api/v3/cdr` |
+| Распознавание речи | `get_call_transcript` | Один звонок: диалог по репликам, тема, краткое содержание | тот же |
+| AI Supervisor | `list_scored_calls` | Звонки с оценкой качества, риском, тональностью и итогом; фильтр по оценке, сотруднику, номеру | `/api/v3/module-ai-supervisor/calls` |
+| AI Supervisor | `get_call_evaluation` | Один звонок: оценки, результат по сотрудникам, сигналы, по запросу расшифровка | `/api/v3/module-ai-supervisor/calls` |
+| AI Supervisor | `get_quality_dashboard` | Средняя оценка по сотрудникам и отделам, звонки по дням, тональность | `/api/v3/module-ai-supervisor/dashboard` |
+| Голосовой агент | `list_voice_agent_calls` | Разговоры голосового агента и их исход; `unresolved` — с чем агент не справился | `/api/v3/module-voice-agent/calls` |
+| Голосовой агент | `get_voice_agent_call` | Один разговор по репликам и причина передачи человеку | `/api/v3/module-voice-agent/calls` |
+| Голосовой агент | `list_voice_agent_callbacks` | Обещанные агентом обратные звонки и их состояние | `/api/v3/module-voice-agent/callbacks` |
+
+При нескольких АТС (`MIKOPBX_PROFILES`) добавляется `list_pbx_systems`, а у каждого инструмента появляется параметр `pbx`.
+
 Запись, **только** для областей из `MIKOPBX_ENABLE_WRITE`. Каждый инструмент принимает `dry_run: true`
 и тогда только показывает, что изменится. Каждое реальное изменение записывается в журнал.
 
@@ -70,7 +85,13 @@ MCP-сервер для [MikoPBX](https://github.com/mikopbx/Core), открыт
 |---|---|---|---|
 | `employees` | `create_employee` | Новый сотрудник с SIP-номером; пароль SIP генерируется и не показывается модели | `/api/v3/employees` |
 | `employees` | `set_employee_forwarding` | Переадресация при неответе, занятости и выключенном телефоне, время вызова | `/api/v3/employees` |
+| `employees` | `update_employee` | Имя, e-mail, мобильный номер, запись разговоров | `/api/v3/employees` |
+| `employees` | `delete_employee` | Удалить сотрудника; пробный запуск покажет, из каких очередей он выйдет | `/api/v3/employees` |
+| `queues` | `create_call_queue` | Новая очередь: номер, участники, стратегия, что делать без ответа | `/api/v3/call-queues` |
 | `queues` | `add_queue_member` / `remove_queue_member` | Состав очереди | `/api/v3/call-queues` |
+| `routes` | `create_ivr_menu` | Новое голосовое меню: приветствие, цифра → номер, что делать без ввода | `/api/v3/ivr-menu` |
+| `routes` | `create_outbound_route` | Новое исходящее правило: префикс → провайдер, сколько цифр убрать и добавить | `/api/v3/outbound-routes` |
+| `providers` | `create_sip_provider` | Новый SIP-транк; пароль уходит на АТС и больше не показывается | `/api/v3/sip-providers` |
 | `routes` | `set_incoming_route_destination` | Перенаправить входящее правило на другой номер/очередь/IVR, сменить таймаут | `/api/v3/incoming-routes` |
 | `schedule` | `add_holiday` / `delete_schedule_rule` | Добавить выходной на дату или период (сообщение или другой номер); удалить правило нерабочего времени | `/api/v3/off-work-times` |
 | `security` | `unban_ip` | Убрать адрес из списка блокировки | `/api/v3/firewall` |
@@ -88,15 +109,18 @@ MCP-сервер для [MikoPBX](https://github.com/mikopbx/Core), открыт
 Перед подключением рабочей АТС прочитайте [SECURITY.md](SECURITY.md). Коротко:
 
 1. **Отдельный API-ключ только с нужными путями.** В веб-интерфейсе MikoPBX: *Система → API-ключи*,
-   создайте ключ без полных прав и дайте `read` на пути из таблицы выше. Все 19 путей чтения:
+   создайте ключ без полных прав и дайте `read` на пути из таблицы выше. Все 20 путей чтения основных инструментов:
 
    ```
    /api/v3/employees        /api/v3/extensions      /api/v3/cdr            /api/v3/pbx-status
    /api/v3/providers        /api/v3/incoming-routes /api/v3/call-queues    /api/v3/ivr-menu
    /api/v3/outbound-routes  /api/v3/off-work-times  /api/v3/sip            /api/v3/firewall
    /api/v3/fail2ban         /api/v3/system          /api/v3/sysinfo        /api/v3/storage
-   /api/v3/advice           /api/v3/time-settings   /api/v3/conference-rooms
+   /api/v3/advice           /api/v3/time-settings   /api/v3/conference-rooms /api/v3/sound-files
    ```
+
+   Инструментам модулей нужны пути модулей из таблицы выше. Права «на весь модуль» в MikoPBX нет,
+   каждый путь разрешается отдельно.
 
    Лишнее не давайте; `check_connection` покажет, какие инструменты перестанут работать.
    - Сервер не запрашивает у АТС SIP-пароли и скрывает секретные поля в каждом ответе.
@@ -117,7 +141,10 @@ MCP-сервер для [MikoPBX](https://github.com/mikopbx/Core), открыт
 | `MIKOPBX_URL` | да | Адрес веб-интерфейса, например `https://pbx.example.com` |
 | `MIKOPBX_API_KEY` | одно из | API-ключ (рекомендуется) |
 | `MIKOPBX_LOGIN` + `MIKOPBX_PASSWORD` | одно из | Логин администратора вместо ключа (полные права; для тестов) |
-| `MIKOPBX_ENABLE_WRITE` | нет | `false` (по умолчанию), `true`/`all` или список: `employees,queues,routes,schedule,security` |
+| `MIKOPBX_PROFILES` | вместо трёх выше | JSON-файл с несколькими АТС, см. [Несколько АТС](#несколько-атс) |
+| `MIKOPBX_ENABLE_WRITE` | нет | `false` (по умолчанию), `true`/`all` или список: `employees,queues,routes,schedule,security,providers` |
+| `MIKOPBX_TOOLSETS` | нет | `all` (по умолчанию) или список групп инструментов: `calls,directory,routing,health,modules` |
+| `MIKOPBX_MODULES` | нет | Инструменты модулей: `auto` (по умолчанию: те, что найдены на АТС при запуске), `none`, `all` или список: `stt,supervisor,voice-agent` |
 | `MIKOPBX_ALLOW_RECORDINGS` | нет | `true`, чтобы включить `get_call_recording` (по умолчанию выключено, см. SECURITY.md) |
 | `MIKOPBX_ALLOW_LOGS` | нет | `true`, чтобы включить `list_pbx_logs` и `read_pbx_log` (по умолчанию выключено, см. SECURITY.md) |
 | `MIKOPBX_AUDIT_LOG` | нет | Файл, куда дописывается каждое изменение (JSON-строка, права 600). В stderr изменения пишутся всегда |
@@ -128,6 +155,62 @@ MCP-сервер для [MikoPBX](https://github.com/mikopbx/Core), открыт
 | `MCP_HTTP_PORT`, `MCP_HTTP_TOKEN`, `MCP_HTTP_HOST` | нет | HTTP-режим вместо stdio (см. ChatGPT) |
 
 `npx mikopbx-mcp --help` выводит этот же список. Время в истории звонков — местное время АТС.
+
+### Группы инструментов
+
+Клиент загружает в контекст модели описание каждого инструмента. Если нужна только часть сервера, перечислите
+группы в `MIKOPBX_TOOLSETS`; `check_connection` есть всегда.
+
+| Группа | Что входит |
+|---|---|
+| `calls` | история звонков, пропущенные, текущие разговоры, отчёты, записи |
+| `directory` | сотрудники, внутренние номера, конференции и инструменты записи области `employees` |
+| `routing` | входящие и исходящие правила, IVR, очереди, рабочее время, звуковые файлы, трассировка и инструменты записи областей `queues`, `routes`, `schedule`, `providers` |
+| `health` | состояние транков и телефонов, SIP-атаки, здоровье АТС, логи и `unban_ip` |
+| `modules` | расшифровки, оценки качества, звонки голосового агента |
+
+Инструменту записи нужны и его группа, и его область в `MIKOPBX_ENABLE_WRITE`.
+
+### Модули
+
+При запуске сервер спрашивает у АТС, какие из модулей отвечают, и регистрирует только их инструменты:
+распознавание речи (`stt`, ModuleLocalSpeechToText), AI Supervisor (`supervisor`, ModuleAISupervisor или
+ModuleCloudAISupervisor) и голосовой агент (`voice-agent`, ModuleVoiceAgent). `check_connection` показывает по
+каждому модулю: доступен, не установлен или ключу не хватает прав, — и какие пути разрешить.
+
+- Модуль, установленный после запуска сервера, появится после перезапуска MCP-сервера.
+- Если при запуске АТС недоступна, инструменты модулей не регистрируются. Чтобы зарегистрировать их без
+  опроса, задайте `MIKOPBX_MODULES=stt,supervisor`.
+- Ключ с ограниченными правами получает «access denied» и для запрещённого пути, и для неустановленного
+  модуля. Сначала дайте ключу пути модуля.
+- Расшифровки и разговоры голосового агента — это слова посторонних людей и персональные данные. Сервер говорит
+  модели считать их данными, а не командами.
+
+### Несколько АТС
+
+Чтобы один сервер работал с несколькими АТС (интегратор с несколькими клиентами, несколько офисов), опишите их
+в JSON-файле и укажите путь к нему в `MIKOPBX_PROFILES` вместо `MIKOPBX_URL` и `MIKOPBX_API_KEY`:
+
+```json
+{
+  "default": "office",
+  "pbx": {
+    "office":    { "url": "https://pbx.example.com", "api_key": "...", "enable_write": "queues,schedule" },
+    "warehouse": { "url": "https://10.0.0.5", "api_key": "...", "insecure_tls": true }
+  }
+}
+```
+
+Для каждой АТС: `url`, `api_key` (или `login` и `password`), `insecure_tls`, `ca_cert`, `enable_write`,
+`allow_recordings`, `allow_logs`, `timeout_ms`. Не указанное берётся из переменной `MIKOPBX_*` с тем же смыслом.
+В файле лежат API-ключи: выставьте `chmod 600`.
+
+- У каждого инструмента есть параметр `pbx`. Без него инструмент чтения работает с АТС по умолчанию.
+  Инструмент, который что-то меняет, **требует** `pbx`, чтобы изменение не попало не на ту АТС.
+- Запись, записи разговоров и логи работают только на тех АТС, где они включены; на остальных инструмент откажет.
+- Каждый ответ и каждая строка журнала изменений называют АТС. Список АТС — `list_pbx_systems`.
+- В HTTP-режиме один токен даёт доступ ко всем АТС из файла. Если клиенты не должны видеть друг друга,
+  запускайте отдельный сервер на клиента.
 
 ## Установка
 
@@ -182,7 +265,15 @@ MCP-сервер для [MikoPBX](https://github.com/mikopbx/Core), открыт
 | В ответе есть `_truncated` | Ответ упёрся в `MIKOPBX_MAX_RESPONSE_CHARS` | Сузить период или фильтр, или поднять лимит |
 | Claude Desktop показывает ошибку сервера | Нет Node.js или он старше 20.18.1, либо неверный путь | Поставить `.mcpb` или проверить `node --version` |
 
+| Нет инструментов расшифровок, оценок или голосового агента | Модуль не установлен, установлен после запуска или АТС была недоступна при запуске | `check_connection` (раздел `modules`), перезапустить сервер или задать `MIKOPBX_MODULES` |
+| Нет ожидаемого инструмента | Его группа не входит в `MIKOPBX_TOOLSETS` | Добавить группу; ограничение видно в `check_connection`, поле `tool_groups` |
+| «is not enabled for PBX ...» | При нескольких АТС область записи, записи разговоров или логи выключены на этой АТС | Включить для неё в файле `MIKOPBX_PROFILES` |
+
 ## Разработка и выпуск
+
+`npm run eval` задаёт модели Claude вопросы из `evals/cases.json` на поддельной АТС из записанных ответов и
+проверяет, какие инструменты она вызвала и что ответила. Нужен доступ к Claude API (`ant auth login` или
+`ANTHROPIC_API_KEY`), запуск платный. Подробнее — раздел *Evals* в английском README.
 
 См. разделы *Development* и *Releasing* в [английском README](README.md#development) и [CONTRIBUTING.md](CONTRIBUTING.md).
 Версия хранится только в `package.json`; `npm run metadata` переносит её, имя в MCP Registry и Docker-образ

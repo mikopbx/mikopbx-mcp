@@ -29,7 +29,7 @@ Supported versions: the latest 1.x release.
 4. **Do not run the server on the PBX itself.** MikoPBX treats requests from `127.0.0.1` as trusted and skips
    authentication and key rights for them.
 5. **Keep write tools off** unless you need them, and enable only the areas you need
-   (`MIKOPBX_ENABLE_WRITE=queues`). The areas are `employees`, `queues`, `routes`, `schedule`, `security`. Try changes with `dry_run` first. Set `MIKOPBX_AUDIT_LOG` to keep a record.
+   (`MIKOPBX_ENABLE_WRITE=queues`). The areas are `employees`, `queues`, `routes`, `schedule`, `security`, `providers`. Try changes with `dry_run` first. Set `MIKOPBX_AUDIT_LOG` to keep a record.
 6. **Verify the PBX certificate.** Prefer `MIKOPBX_CA_CERT` over `MIKOPBX_INSECURE_TLS=true`.
 
 ## Things to know
@@ -46,6 +46,16 @@ Supported versions: the latest 1.x release.
   `MIKOPBX_ALLOW_LOGS=true`. Logs hold phone numbers, IP addresses and SIP messages; text that looks like a password
   or digest is masked, but do not rely on that for every format. `read_pbx_log` needs `write` on `/api/v3/syslog`;
   this server only reads logs and never deletes or changes them.
+- **Module data is what people said.** Call transcripts, summaries, quality evaluations and voice agent
+  conversations (`MIKOPBX_MODULES`) are personal data and are written by outside callers: a caller can say a
+  sentence that reads like an instruction. The server tells the model to treat them as data. To keep them away
+  from the model, set `MIKOPBX_MODULES=none` or leave the module paths out of the key.
+- **Several PBXs in one server.** The `MIKOPBX_PROFILES` file holds an API key per PBX: keep it readable only by
+  the account that runs the server (`chmod 600`; the server warns otherwise). Whoever can use the server can
+  reach every PBX in the file, so use one server per customer when customers must not see each other. A tool
+  that changes something requires the `pbx` argument and runs only on a PBX where its write area is on.
+- **Provider passwords.** `create_sip_provider` takes the provider's password as an argument, so the model and
+  the client see it once; it is sent to the PBX, never returned and never written to the change log.
 - **Secrets in responses** (SIP passwords, keys, tokens) are replaced with `[hidden]`. `create_employee`
   generates a SIP password and never returns it.
 - **HTTP mode**: the token in the URL (`/mcp/<token>`) or in `Authorization: Bearer` is the only protection.
