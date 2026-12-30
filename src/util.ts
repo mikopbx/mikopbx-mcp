@@ -1,5 +1,6 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { MikoPbxError } from "./client.js";
+import { currentPbx } from "./context.js";
 import { sanitize } from "./sanitize.js";
 
 let responseLimit = 60_000;
@@ -66,9 +67,31 @@ export function fitResponse(value: unknown, limit = responseLimit): string {
   );
 }
 
-/** Wrap a JSON-serialisable value as a tool result: secrets removed, size limited. */
+function isRecord(value: unknown): value is Json {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Wrap a JSON-serialisable value as a tool result: secrets removed, size limited.
+ * The same object goes out as text (for every client) and as structuredContent
+ * (for clients that read typed results). With several PBXs the result names the
+ * PBX it came from.
+ */
 export function ok(value: unknown): CallToolResult {
-  return { content: [{ type: "text", text: fitResponse(sanitize(value)) }] };
+  const pbx = currentPbx();
+  const tagged = pbx && isRecord(value) ? { pbx: pbx.name, ...value } : value;
+  const text = fitResponse(sanitize(tagged));
+  const result: CallToolResult = { content: [{ type: "text", text }] };
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (isRecord(parsed)) result.structuredContent = parsed;
+  } catch {
+    // The response was cut in the middle of the JSON; say so in the typed result too.
+    result.structuredContent = {
+      _truncated: { hint: "The response was too long and was cut. Narrow the request or raise MIKOPBX_MAX_RESPONSE_CHARS." },
+    };
+  }
+  return result;
 }
 
 export function fail(message: string): CallToolResult {

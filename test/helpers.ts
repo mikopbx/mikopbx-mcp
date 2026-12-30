@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { MikoPbxClient, type FetchLike } from "../src/client.js";
+import { createClient, type FetchLike } from "../src/client.js";
 import type { Config } from "../src/config.js";
 import { AuditLog } from "../src/audit.js";
+import type { ModuleId } from "../src/modules.js";
 import { createServer } from "../src/server.js";
 
 /** Responses recorded from MikoPBX 2026.9.5 (official Docker image, demo data). */
@@ -12,6 +13,8 @@ export function fixture(name: string): string {
 }
 
 export interface Recorded {
+  /** Host the request went to; tells the PBXs of a multi-PBX server apart. */
+  host: string;
   method: string;
   path: string;
   query: Record<string, string>;
@@ -27,6 +30,7 @@ export function fakeFetch(route: Route): { fetch: FetchLike; requests: Recorded[
   const fetch: FetchLike = async (url, init) => {
     const u = new URL(url);
     const req: Recorded = {
+      host: u.host,
       method: init.method,
       path: decodeURIComponent(u.pathname).replace("/pbxcore/api/v3", ""),
       query: Object.fromEntries(u.searchParams),
@@ -52,13 +56,19 @@ export const baseConfig: Config = {
   maxResponseChars: 60000,
 };
 
-export const ALL_WRITE: Partial<Config> = { writeAreas: new Set(["employees", "queues", "routes", "schedule", "security"] as const) };
+export const ALL_WRITE: Partial<Config> = {
+  writeAreas: new Set(["employees", "queues", "routes", "schedule", "security", "providers"] as const),
+};
 
-export async function connect(config: Partial<Config>, route: Route) {
+/** What MikoPBX answers for a path of a module that is not installed. */
+export const NOT_FOUND = { status: 404, body: '{"success":false,"messages":{"error":["Endpoint not found"]},"data":null}' };
+
+/** `modules`: what the start-up probe found; pass it to get the module tools. */
+export async function connect(config: Partial<Config>, route: Route, modules: ModuleId[] = []) {
   const { fetch, requests } = fakeFetch(route);
   const cfg = { ...baseConfig, ...config };
   const changes: string[] = [];
-  const server = createServer(cfg, new MikoPbxClient(cfg, fetch), new AuditLog(undefined, (l) => changes.push(l)));
+  const server = createServer(cfg, createClient(cfg, fetch), new AuditLog(undefined, (l) => changes.push(l)), new Set(modules));
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0.0.0" });
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -73,7 +83,7 @@ export async function connect(config: Partial<Config>, route: Route) {
     } catch {
       json = undefined;
     }
-    return { isError: Boolean(res.isError), text, json };
+    return { isError: Boolean(res.isError), text, json, structured: res.structuredContent as Record<string, unknown> | undefined };
   }
   return { client, call, requests, changes };
 }
@@ -81,6 +91,18 @@ export async function connect(config: Partial<Config>, route: Route) {
 /** Default router: GET paths mapped to recorded fixtures. */
 export const fixtures: Route = (req) => {
   if (req.method !== "GET") return undefined;
+  if (req.path.startsWith("/module-")) return NOT_FOUND;
+  if (req.path === "/sound-files") {
+    return {
+      body: JSON.stringify({
+        result: true,
+        data: [
+          { id: "1", name: "Off-hours message", category: "custom", duration: "00:12" },
+          { id: "7", name: "Main menu greeting", category: "custom", duration: "00:20" },
+        ],
+      }),
+    };
+  }
   const map: Record<string, string> = {
     "/system:ping": '{"result":true,"data":{"pong":true}}',
     "/employees": fixture("employees"),

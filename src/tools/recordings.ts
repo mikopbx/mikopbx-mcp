@@ -10,7 +10,7 @@ import type { CdrGroup } from "./read.js";
  * MIKOPBX_ALLOW_RECORDINGS=true. MikoPBX gives each recording a temporary
  * link that works without signing in for about an hour after its last use.
  */
-export function registerRecordingTools(server: McpServer, client: MikoPbxClient, baseUrl: string): void {
+export function registerRecordingTools(server: McpServer, client: MikoPbxClient, pbxUrl: () => string): void {
   server.registerTool(
     "get_call_recording",
     {
@@ -30,6 +30,7 @@ export function registerRecordingTools(server: McpServer, client: MikoPbxClient,
         const call = data.records.find((c) => c.linkedid === linkedid) ?? data.records[0];
         if (!call) throw new InputError(`No call with linkedid "${linkedid}". Take it from get_call_history.`);
         const legs = (call.records ?? []) as Row[];
+        const baseUrl = pbxUrl();
         const recordings = legs
           .filter((l) => typeof l.playback_url === "string" && l.playback_url)
           .map((l) => ({

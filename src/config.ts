@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { MODULE_IDS, type ModuleId } from "./modules.js";
+import { TOOLSETS, type Toolset } from "./toolsets.js";
 
 /**
  * Runtime configuration, read from environment variables.
@@ -6,10 +8,13 @@ import { readFileSync } from "node:fs";
  * Authentication: either MIKOPBX_API_KEY (recommended: a key created in
  * MikoPBX under System -> API keys with only the paths you need), or
  * MIKOPBX_LOGIN + MIKOPBX_PASSWORD (web admin account, JWT login).
+ *
+ * Several PBXs: MIKOPBX_PROFILES names a JSON file that lists them; every
+ * tool then takes a "pbx" argument. See loadProfiles below.
  */
 
 /** Areas that write tools are grouped in; each can be enabled on its own. */
-export const WRITE_AREAS = ["employees", "queues", "routes", "schedule", "security"] as const;
+export const WRITE_AREAS = ["employees", "queues", "routes", "schedule", "security", "providers"] as const;
 export type WriteArea = (typeof WRITE_AREAS)[number];
 
 export interface Config {
@@ -33,6 +38,17 @@ export interface Config {
   maxResponseChars: number;
   /** Append every change made by a write tool to this file (JSON lines). */
   auditLog?: string;
+  /** Tool groups to register (MIKOPBX_TOOLSETS). Unset: all of them. */
+  toolsets?: ReadonlySet<Toolset>;
+  /**
+   * Tools for MikoPBX modules (MIKOPBX_MODULES): "auto" registers those of the
+   * modules found on the PBX at start-up, a list registers exactly those.
+   */
+  modules?: "auto" | readonly ModuleId[];
+  /** Name of this PBX in MIKOPBX_PROFILES. */
+  name?: string;
+  /** Every PBX from MIKOPBX_PROFILES, the default one first. Unset: one PBX from MIKOPBX_URL. */
+  profiles?: readonly Config[];
 }
 
 const TRUE_VALUES = new Set(["1", "true", "yes", "on", "all"]);
@@ -48,70 +64,256 @@ export class ConfigError extends Error {}
  * MIKOPBX_ENABLE_WRITE: "true"/"all" enables every area, a comma list such as
  * "queues,routes" enables only those, "false" or unset keeps the server read-only.
  */
-export function parseWriteAreas(value: string | undefined): Set<WriteArea> {
+export function parseWriteAreas(value: string | undefined, source = "MIKOPBX_ENABLE_WRITE"): Set<WriteArea> {
   const raw = (value ?? "").trim().toLowerCase();
   if (FALSE_VALUES.has(raw)) return new Set();
   if (TRUE_VALUES.has(raw)) return new Set(WRITE_AREAS);
   const areas = new Set<WriteArea>();
   for (const part of raw.split(/[\s,]+/).filter(Boolean)) {
     if (!(WRITE_AREAS as readonly string[]).includes(part)) {
-      throw new ConfigError(
-        `MIKOPBX_ENABLE_WRITE: unknown area "${part}". Use true, false, or a list of: ${WRITE_AREAS.join(", ")}.`,
-      );
+      throw new ConfigError(`${source}: unknown area "${part}". Use true, false, or a list of: ${WRITE_AREAS.join(", ")}.`);
     }
     areas.add(part as WriteArea);
   }
   return areas;
 }
 
-function positiveInt(value: string | undefined, fallback: number, min = 1): number {
+/** MIKOPBX_TOOLSETS: a comma list of tool groups; unset or "all" registers every group. */
+export function parseToolsets(value: string | undefined): Set<Toolset> | undefined {
+  const raw = (value ?? "").trim().toLowerCase();
+  if (raw === "" || TRUE_VALUES.has(raw)) return undefined;
+  const sets = new Set<Toolset>();
+  for (const part of raw.split(/[\s,]+/).filter(Boolean)) {
+    if (!(TOOLSETS as readonly string[]).includes(part)) {
+      throw new ConfigError(`MIKOPBX_TOOLSETS: unknown tool group "${part}". Use all, or a list of: ${TOOLSETS.join(", ")}.`);
+    }
+    sets.add(part as Toolset);
+  }
+  return sets;
+}
+
+/** MIKOPBX_MODULES: auto (default), none, all, or a comma list of module ids. */
+export function parseModules(value: string | undefined): "auto" | ModuleId[] {
+  const raw = (value ?? "").trim().toLowerCase();
+  if (raw === "" || raw === "auto") return "auto";
+  if (FALSE_VALUES.has(raw)) return [];
+  if (TRUE_VALUES.has(raw)) return [...MODULE_IDS];
+  const ids = new Set<ModuleId>();
+  for (const part of raw.split(/[\s,]+/).filter(Boolean)) {
+    if (!(MODULE_IDS as readonly string[]).includes(part)) {
+      throw new ConfigError(`MIKOPBX_MODULES: unknown module "${part}". Use auto, none, all, or a list of: ${MODULE_IDS.join(", ")}.`);
+    }
+    ids.add(part as ModuleId);
+  }
+  return [...ids];
+}
+
+function positiveInt(value: string | number | undefined, fallback: number, min = 1): number {
   const n = Number(value ?? fallback);
   return Number.isInteger(n) && n >= min ? n : fallback;
 }
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const rawUrl = env.MIKOPBX_URL?.trim();
+/** Connection settings of one PBX before validation; `source` names where they came from in error messages. */
+interface RawPbx {
+  source: string;
+  url?: string;
+  apiKey?: string;
+  login?: string;
+  password?: string;
+  caCertFile?: string;
+}
+
+function connection(raw: RawPbx): Pick<Config, "baseUrl" | "apiKey" | "login" | "password" | "caCert"> {
+  const urlName = raw.source === "env" ? "MIKOPBX_URL" : `${raw.source}: url`;
+  const rawUrl = raw.url?.trim();
   if (!rawUrl) {
-    throw new ConfigError("MIKOPBX_URL is not set. Example: MIKOPBX_URL=https://pbx.example.com");
+    throw new ConfigError(`${urlName} is not set. Example: ${raw.source === "env" ? "MIKOPBX_URL=" : ""}https://pbx.example.com`);
   }
   let url: URL;
   try {
     url = new URL(rawUrl);
   } catch {
-    throw new ConfigError(`MIKOPBX_URL is not a valid URL: ${rawUrl}`);
+    throw new ConfigError(`${urlName} is not a valid URL: ${rawUrl}`);
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
-    throw new ConfigError("MIKOPBX_URL must start with https:// or http://");
+    throw new ConfigError(`${urlName} must start with https:// or http://`);
   }
 
-  const apiKey = env.MIKOPBX_API_KEY?.trim() || undefined;
-  const login = env.MIKOPBX_LOGIN?.trim() || undefined;
-  const password = env.MIKOPBX_PASSWORD || undefined;
+  const apiKey = raw.apiKey?.trim() || undefined;
+  const login = raw.login?.trim() || undefined;
+  const password = raw.password || undefined;
   if (!apiKey && !(login && password)) {
-    throw new ConfigError("Set MIKOPBX_API_KEY (recommended) or both MIKOPBX_LOGIN and MIKOPBX_PASSWORD.");
+    throw new ConfigError(
+      raw.source === "env"
+        ? "Set MIKOPBX_API_KEY (recommended) or both MIKOPBX_LOGIN and MIKOPBX_PASSWORD."
+        : `${raw.source}: set api_key (recommended) or both login and password.`,
+    );
   }
 
   let caCert: string | undefined;
-  if (env.MIKOPBX_CA_CERT?.trim()) {
+  if (raw.caCertFile?.trim()) {
     try {
-      caCert = readFileSync(env.MIKOPBX_CA_CERT.trim(), "utf8");
+      caCert = readFileSync(raw.caCertFile.trim(), "utf8");
     } catch (err) {
-      throw new ConfigError(`Cannot read MIKOPBX_CA_CERT file: ${(err as Error).message}`);
+      throw new ConfigError(
+        `Cannot read ${raw.source === "env" ? "MIKOPBX_CA_CERT" : `${raw.source}: ca_cert`} file: ${(err as Error).message}`,
+      );
     }
   }
+  return { baseUrl: url.origin + url.pathname.replace(/\/+$/, ""), apiKey, login, password, caCert };
+}
 
-  return {
-    baseUrl: url.origin + url.pathname.replace(/\/+$/, ""),
-    apiKey,
-    login,
-    password,
+const PROFILE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+const PROFILE_KEYS = new Set([
+  "url",
+  "api_key",
+  "login",
+  "password",
+  "insecure_tls",
+  "ca_cert",
+  "enable_write",
+  "allow_recordings",
+  "allow_logs",
+  "timeout_ms",
+]);
+
+function profileFlag(value: unknown, fallback: boolean, where: string): boolean {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") return flag(value);
+  throw new ConfigError(`${where} must be true or false.`);
+}
+
+function str(value: unknown, where: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw new ConfigError(`${where} must be a string.`);
+  return value;
+}
+
+/**
+ * MIKOPBX_PROFILES: a JSON file with several PBXs.
+ *
+ *   { "default": "office",
+ *     "pbx": { "office":    { "url": "https://pbx.example.com", "api_key": "..." },
+ *              "warehouse": { "url": "https://10.0.0.5", "api_key": "...", "insecure_tls": true,
+ *                             "enable_write": "queues", "allow_recordings": false } } }
+ *
+ * enable_write, allow_recordings, allow_logs, insecure_tls and timeout_ms default
+ * to the MIKOPBX_* variables of the same meaning. The default PBX comes first.
+ */
+export function loadProfiles(file: string, shared: Omit<Config, "baseUrl" | "apiKey" | "login" | "password" | "caCert">): Config[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, "utf8"));
+  } catch (err) {
+    throw new ConfigError(`Cannot read MIKOPBX_PROFILES file ${file}: ${(err as Error).message}`);
+  }
+  const root = parsed as { default?: unknown; pbx?: unknown };
+  if (!root || typeof root !== "object" || !root.pbx || typeof root.pbx !== "object" || Array.isArray(root.pbx)) {
+    throw new ConfigError(`MIKOPBX_PROFILES: ${file} must look like {"pbx": {"name": {"url": "...", "api_key": "..."}}}.`);
+  }
+  const entries = Object.entries(root.pbx as Record<string, unknown>);
+  if (!entries.length) throw new ConfigError(`MIKOPBX_PROFILES: ${file} lists no PBX.`);
+
+  const configs = entries.map(([name, value]) => {
+    const where = `MIKOPBX_PROFILES pbx "${name}"`;
+    if (!PROFILE_NAME.test(name)) {
+      throw new ConfigError(`${where}: a name is 1-32 letters, digits, "-" or "_", starting with a letter or digit.`);
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new ConfigError(`${where} must be an object.`);
+    const p = value as Record<string, unknown>;
+    const unknown = Object.keys(p).filter((k) => !PROFILE_KEYS.has(k));
+    if (unknown.length) {
+      throw new ConfigError(`${where}: unknown setting ${unknown.join(", ")}. Known: ${[...PROFILE_KEYS].join(", ")}.`);
+    }
+    const write = p.enable_write;
+    const writeText =
+      write === undefined || write === null
+        ? undefined
+        : Array.isArray(write)
+          ? write.join(",")
+          : typeof write === "boolean" || typeof write === "string"
+            ? String(write)
+            : undefined;
+    if (write !== undefined && write !== null && writeText === undefined) {
+      throw new ConfigError(`${where}: enable_write must be true, false, or a list of areas.`);
+    }
+    return {
+      ...shared,
+      ...connection({
+        source: where,
+        url: str(p.url, `${where}: url`),
+        apiKey: str(p.api_key, `${where}: api_key`),
+        login: str(p.login, `${where}: login`),
+        password: str(p.password, `${where}: password`),
+        caCertFile: str(p.ca_cert, `${where}: ca_cert`),
+      }),
+      name,
+      writeAreas: writeText === undefined ? shared.writeAreas : parseWriteAreas(writeText, `${where}: enable_write`),
+      allowRecordings: profileFlag(p.allow_recordings, shared.allowRecordings, `${where}: allow_recordings`),
+      allowLogs: profileFlag(p.allow_logs, shared.allowLogs, `${where}: allow_logs`),
+      insecureTls: profileFlag(p.insecure_tls, shared.insecureTls, `${where}: insecure_tls`),
+      timeoutMs: positiveInt(p.timeout_ms as number | undefined, shared.timeoutMs),
+    } satisfies Config;
+  });
+
+  const lower = new Set<string>();
+  for (const c of configs) {
+    const key = c.name.toLowerCase();
+    if (lower.has(key)) throw new ConfigError(`MIKOPBX_PROFILES: PBX name "${c.name}" is used twice (names differ only by case).`);
+    lower.add(key);
+  }
+  if (root.default !== undefined) {
+    const index = configs.findIndex((c) => c.name === root.default);
+    if (index < 0) {
+      throw new ConfigError(`MIKOPBX_PROFILES: default "${String(root.default)}" is not one of: ${configs.map((c) => c.name).join(", ")}.`);
+    }
+    configs.unshift(...configs.splice(index, 1));
+  }
+  return configs;
+}
+
+/** True when other users of this machine can read the file (it holds API keys). */
+export function readableByOthers(file: string): boolean {
+  if (process.platform === "win32") return false;
+  try {
+    return (statSync(file).mode & 0o077) !== 0;
+  } catch {
+    return false;
+  }
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const shared = {
     writeAreas: parseWriteAreas(env.MIKOPBX_ENABLE_WRITE),
     allowRecordings: flag(env.MIKOPBX_ALLOW_RECORDINGS),
     allowLogs: flag(env.MIKOPBX_ALLOW_LOGS),
     insecureTls: flag(env.MIKOPBX_INSECURE_TLS),
-    caCert,
     timeoutMs: positiveInt(env.MIKOPBX_TIMEOUT_MS, 30000),
     maxResponseChars: positiveInt(env.MIKOPBX_MAX_RESPONSE_CHARS, 60000, 2000),
     auditLog: env.MIKOPBX_AUDIT_LOG?.trim() || undefined,
+    toolsets: parseToolsets(env.MIKOPBX_TOOLSETS),
+    modules: parseModules(env.MIKOPBX_MODULES),
+  };
+
+  const profilesFile = env.MIKOPBX_PROFILES?.trim();
+  if (profilesFile) {
+    if (env.MIKOPBX_URL?.trim()) {
+      throw new ConfigError("Set either MIKOPBX_URL (one PBX) or MIKOPBX_PROFILES (several), not both.");
+    }
+    const profiles = loadProfiles(profilesFile, shared);
+    return { ...profiles[0]!, profiles };
+  }
+
+  return {
+    ...shared,
+    ...connection({
+      source: "env",
+      url: env.MIKOPBX_URL,
+      apiKey: env.MIKOPBX_API_KEY,
+      login: env.MIKOPBX_LOGIN,
+      password: env.MIKOPBX_PASSWORD,
+      caCertFile: env.MIKOPBX_CA_CERT,
+    }),
   };
 }
