@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "mikopbx-mcp",
   "display_name": "MikoPBX",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Ask Claude about your MikoPBX phone system: calls, missed calls, routing, trunks, phones and health.",
-  "long_description": "Connects Claude Desktop to a MikoPBX phone system through its REST API v3 (MikoPBX 2026.1 or later). Read-only by default: call history, missed calls with callback check, active calls, employees, queues, IVR menus, inbound and outbound routing, working hours, trunk status and history, phones online, SIP login failures and a PBX health check. Changes (employees, queue members, inbound routes) and call recording links are off unless you turn them on below. Use an API key with read-only paths.",
+  "long_description": "Connects Claude Desktop to a MikoPBX phone system through its REST API v3 (MikoPBX 2026.1 or later). Read-only by default: call history, missed calls with callback check, active calls, employees, queues, IVR menus, inbound and outbound routing, working hours, trunk status and history, phones online, SIP login failures and a PBX health check. With the MikoPBX speech-to-text, AI Supervisor or Voice Agent modules installed it also reads call transcripts, quality scores and voice agent conversations. Changes (employees, queues, IVR menus, routes, working hours, providers) and call recording links are off unless you turn them on below. Use an API key with read-only paths.",
   "author": {
     "name": "mikopbx-mcp contributors",
     "url": "https://github.com/mikopbx/mikopbx-mcp"
@@ -102,6 +102,10 @@
       "description": "Working hours and holidays"
     },
     {
+      "name": "list_sound_files",
+      "description": "Sound files with their ids"
+    },
+    {
       "name": "get_online_phones",
       "description": "Which phones are registered"
     },
@@ -138,6 +142,38 @@
       "description": "Registration history and availability of one phone"
     },
     {
+      "name": "find_call_transcripts",
+      "description": "Transcribed calls by period, number or words (only when the module is installed)"
+    },
+    {
+      "name": "get_call_transcript",
+      "description": "What was said in one call (only when the module is installed)"
+    },
+    {
+      "name": "list_scored_calls",
+      "description": "Calls with AI quality scores (only when the module is installed)"
+    },
+    {
+      "name": "get_call_evaluation",
+      "description": "Quality evaluation of one call (only when the module is installed)"
+    },
+    {
+      "name": "get_quality_dashboard",
+      "description": "Call quality by employee and day (only when the module is installed)"
+    },
+    {
+      "name": "list_voice_agent_calls",
+      "description": "Calls handled by the AI voice agent (only when the module is installed)"
+    },
+    {
+      "name": "get_voice_agent_call",
+      "description": "One conversation of the AI voice agent (only when the module is installed)"
+    },
+    {
+      "name": "list_voice_agent_callbacks",
+      "description": "Callbacks promised by the AI voice agent (only when the module is installed)"
+    },
+    {
       "name": "get_call_recording",
       "description": "Links to a call's recordings (only when turned on)"
     },
@@ -158,6 +194,14 @@
       "description": "Change an employee's call forwarding (only when changes are turned on)"
     },
     {
+      "name": "update_employee",
+      "description": "Change an employee's card (only when changes are turned on)"
+    },
+    {
+      "name": "delete_employee",
+      "description": "Delete an employee (only when changes are turned on)"
+    },
+    {
       "name": "add_queue_member",
       "description": "Add a number to a queue (only when changes are turned on)"
     },
@@ -166,8 +210,20 @@
       "description": "Remove a number from a queue (only when changes are turned on)"
     },
     {
+      "name": "create_call_queue",
+      "description": "Create a call queue (only when changes are turned on)"
+    },
+    {
       "name": "set_incoming_route_destination",
       "description": "Change where an inbound rule sends calls (only when changes are turned on)"
+    },
+    {
+      "name": "create_ivr_menu",
+      "description": "Create a voice menu (only when changes are turned on)"
+    },
+    {
+      "name": "create_outbound_route",
+      "description": "Create an outbound rule (only when changes are turned on)"
     },
     {
       "name": "add_holiday",
@@ -180,6 +236,10 @@
     {
       "name": "unban_ip",
       "description": "Unban an IP address (only when changes are turned on)"
+    },
+    {
+      "name": "create_sip_provider",
+      "description": "Create a SIP trunk (only when changes are turned on)"
     }
   ],
   "prompts": [
@@ -238,7 +298,7 @@
     "enable_write": {
       "type": "string",
       "title": "Allow changes",
-      "description": "false (default), true for all, or a list: employees,queues,routes,schedule,security. The API key also needs 'write' rights.",
+      "description": "false (default), true for all, or a list: employees,queues,routes,schedule,security,providers. The API key also needs 'write' rights.",
       "default": "false"
     },
     "allow_recordings": {

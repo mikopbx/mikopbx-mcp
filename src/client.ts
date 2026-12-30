@@ -5,6 +5,7 @@ import { MIN_MIKOPBX_VERSION } from "./version.js";
 const OLD_PBX_HINT =
   `This server needs MikoPBX ${MIN_MIKOPBX_VERSION} or later (REST API v3); update the PBX if it is older.`;
 import type { Config } from "./config.js";
+import { currentPbx } from "./context.js";
 
 export const API_PREFIX = "/pbxcore/api/v3";
 
@@ -275,4 +276,41 @@ export class MikoPbxClient {
     this.tokenExpiresAt = Date.now() + Math.max(ttl - 60_000, 30_000);
     return token;
   }
+}
+
+/**
+ * Client for a server that knows several PBXs (MIKOPBX_PROFILES): every
+ * request goes to the PBX the current tool call names, see context.ts.
+ * Each PBX keeps its own client, so login tokens and TLS settings never mix.
+ */
+export class RoutedClient extends MikoPbxClient {
+  private readonly clients = new Map<string, MikoPbxClient>();
+  private readonly fallback: MikoPbxClient;
+
+  constructor(profiles: readonly Config[], fetchImpl?: FetchLike) {
+    // The base class is only a type here; its own connection is never used.
+    super({ ...profiles[0]!, insecureTls: false, caCert: undefined, tlsSpkiSha256: undefined }, fetchImpl);
+    for (const profile of profiles) this.clients.set(profile.name ?? "", new MikoPbxClient(profile, fetchImpl));
+    this.fallback = this.clients.get(profiles[0]!.name ?? "")!;
+  }
+
+  private current(): MikoPbxClient {
+    const name = currentPbx()?.name;
+    return (name !== undefined && this.clients.get(name)) || this.fallback;
+  }
+
+  override get authMode(): "api-key" | "login" {
+    return this.current().authMode;
+  }
+
+  override request<T>(method: string, path: string, query?: Query, body?: unknown, retried = false): Promise<T> {
+    return this.current().request<T>(method, path, query, body, retried);
+  }
+}
+
+/** One client for the whole server: plain for one PBX, routed for several. */
+export function createClient(config: Config, fetchImpl?: FetchLike): MikoPbxClient {
+  return config.profiles && config.profiles.length > 1
+    ? new RoutedClient(config.profiles, fetchImpl)
+    : new MikoPbxClient(config, fetchImpl);
 }

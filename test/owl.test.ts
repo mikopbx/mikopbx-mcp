@@ -131,6 +131,22 @@ describe("Owl mode", () => {
     expect((await call("list_extensions")).isError).toBe(false);
     expect(requests.at(-1)).toMatchObject({ path: "/extensions", turn: undefined });
     expect((await client.listPrompts()).prompts).toHaveLength(3);
+
+    const diagnostic = (await client.listTools()).tools.find((tool) => tool.name === "check_connection");
+    expect(diagnostic?.outputSchema?.properties).toHaveProperty("reachable");
+    const result = await client.callTool({ name: "check_connection" });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ reachable: true });
+  });
+
+  it("advertises prompts only when its read tools provide them", async () => {
+    const station = owlModule([readLog], () => undefined);
+    const { client } = await connectOwl(
+      { apiKey: "k", toolsets: new Set(["directory"]) },
+      (req) => station(req) ?? fixtures(req),
+    );
+    expect(client.getServerCapabilities()?.prompts).toBeUndefined();
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("list_extensions");
   });
 
   it("explains a module without the catalog endpoint", async () => {

@@ -183,7 +183,7 @@ try {
     const { tools } = await own.client.listTools();
     const names = tools.map((t) => t.name);
     assert.equal(new Set(names).size, names.length);
-    assert.equal(names.length, catalog.length + 23 - 1);
+    assert.equal(names.length, catalog.length + 24 - 1);
     for (const name of ["check_connection", "get_call_history"]) assert.ok(names.includes(name), name);
     for (const name of ["create_employee", "add_queue_member", "unban_ip"]) assert.ok(!names.includes(name), name);
     assert.equal(JSON.parse((await own.call("list_employees")).text).from, "station");

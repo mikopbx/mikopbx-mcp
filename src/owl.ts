@@ -318,9 +318,10 @@ export async function createOwlServer(
     ownTools = all.filter((t) => !stationTools.has(t.name));
   }
 
+  const prompts = own?.getServerCapabilities()?.prompts ? own : undefined;
   const server = new Server(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { capabilities: { tools: {}, ...(own ? { prompts: {} } : {}) }, instructions: instructions(catalog.mode, ownTools.length > 0) },
+    { capabilities: { tools: {}, ...(prompts ? { prompts: {} } : {}) }, instructions: instructions(catalog.mode, ownTools.length > 0) },
   );
   const tools: Tool[] = [
     ...[...stationTools.values()].map((t) => ({
@@ -346,8 +347,7 @@ export async function createOwlServer(
     }
     throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${name}`);
   });
-  if (own) {
-    const prompts = own;
+  if (prompts) {
     server.setRequestHandler(ListPromptsRequestSchema, () => prompts.listPrompts());
     server.setRequestHandler(GetPromptRequestSchema, (request) => prompts.getPrompt(request.params));
   }

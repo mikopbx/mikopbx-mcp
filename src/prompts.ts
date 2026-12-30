@@ -2,10 +2,10 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 /** Ready-made scenarios that MCP clients show in their prompt menu. */
-export function registerPrompts(server: McpServer): void {
+export function registerPrompts(server: McpServer, has: (tool: string) => boolean = () => true): void {
   const user = (text: string) => ({ messages: [{ role: "user" as const, content: { type: "text" as const, text } }] });
 
-  server.registerPrompt(
+  if (has("get_missed_calls")) server.registerPrompt(
     "missed_calls_report",
     {
       title: "Missed calls and callbacks",
@@ -31,7 +31,7 @@ export function registerPrompts(server: McpServer): void {
     },
   );
 
-  server.registerPrompt(
+  if (has("get_system_health")) server.registerPrompt(
     "pbx_health_check",
     {
       title: "PBX health check",
@@ -47,7 +47,7 @@ export function registerPrompts(server: McpServer): void {
       ),
   );
 
-  server.registerPrompt(
+  if (has("trace_incoming_call")) server.registerPrompt(
     "call_route",
     {
       title: "Where does a call go?",

@@ -1,8 +1,9 @@
 import { createServer as createHttpServer, type IncomingMessage, type Server } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { MikoPbxClient } from "./client.js";
+import { createClient } from "./client.js";
 import type { Config } from "./config.js";
+import type { ModuleId } from "./modules.js";
 import { createServer } from "./server.js";
 
 /**
@@ -47,9 +48,9 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   return text ? JSON.parse(text) : undefined;
 }
 
-export function startHttp(config: Config, options: HttpOptions): Server {
-  // One PBX client (and its login token) is shared by all requests.
-  const pbx = new MikoPbxClient(config);
+export function startHttp(config: Config, options: HttpOptions, modules: ReadonlySet<ModuleId> = new Set()): Server {
+  // One PBX client (and its login token) per PBX is shared by all requests.
+  const pbx = createClient(config);
 
   const http = createHttpServer(async (req, res) => {
     const path = (req.url ?? "").split("?")[0];
@@ -72,7 +73,7 @@ export function startHttp(config: Config, options: HttpOptions): Server {
     }
     try {
       const body = await readBody(req);
-      const server = createServer(config, pbx);
+      const server = createServer(config, pbx, undefined, modules);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on("close", () => {
         void transport.close();
