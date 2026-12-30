@@ -1,8 +1,8 @@
 {
   "name": "mikopbx-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "mcpName": "io.github.mikopbx/mikopbx-mcp",
-  "description": "MCP server for MikoPBX: let Claude, ChatGPT, Cursor and other AI assistants read your PBX (calls, missed calls, routing, trunks, phones, health) and make a few safe changes through the MikoPBX REST API v3.",
+  "description": "MCP server for MikoPBX: let Claude, ChatGPT, Cursor and other AI assistants read your PBX (calls, missed calls, routing, trunks, phones, health, call transcripts and quality scores) and make safe changes through the MikoPBX REST API v3.",
   "author": "mikopbx-mcp contributors",
   "homepage": "https://github.com/mikopbx/mikopbx-mcp#readme",
   "repository": {
@@ -35,6 +35,7 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "handshake": "node scripts/handshake.mjs",
+    "eval": "node scripts/eval.mjs",
     "metadata": "node scripts/metadata.mjs",
     "metadata:check": "node scripts/metadata.mjs --check",
     "mcpb": "bash scripts/build-mcpb.sh",
@@ -58,6 +59,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@types/node": "^22.0.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"

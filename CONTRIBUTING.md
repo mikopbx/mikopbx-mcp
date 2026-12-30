@@ -12,6 +12,7 @@ npm run typecheck
 npm test
 npm run build
 npm run handshake    # starts dist/index.js over stdio and lists tools; no PBX needed
+node scripts/owl-smoke.mjs   # Owl mode against a fake station (needs openssl)
 ```
 
 ## A test PBX
@@ -41,6 +42,11 @@ Unit tests run the real MCP server against a fake PBX that replays responses rec
 2. Add the route in `test/helpers.ts` and a test that checks what the model will see.
 3. Add the API path to `src/permissions.ts` so `check_connection` can report it, and to the README tables.
 4. Mark the tool read-only or not with annotations, and keep descriptions short and concrete.
+5. Put the tool in a group in `src/toolsets.ts`; a write tool also goes into its area in `WRITE_PATHS`
+   (`src/permissions.ts`). A test fails when either is missing.
+6. Add a question to `evals/cases.json` when the tool answers something users ask in their own words, with the
+   data it needs in `evals/pbx.mjs`. `npm run eval` (Claude API, costs money) shows whether a model picks the
+   tool; run it before and after changing tool names or descriptions.
 
 ## Changes to write tools
 

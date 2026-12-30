@@ -2,16 +2,16 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.mikopbx/mikopbx-mcp",
   "title": "MikoPBX",
-  "description": "Calls, missed calls, routing, trunks and health of a MikoPBX phone system",
+  "description": "Calls, routing, trunks, health, call transcripts and quality scores of a MikoPBX phone system",
   "repository": {
     "url": "https://github.com/mikopbx/mikopbx-mcp",
     "source": "github"
   },
-  "version": "1.0.0",
+  "version": "1.1.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/mikopbx/mikopbx-mcp:1.0.0",
+      "identifier": "ghcr.io/mikopbx/mikopbx-mcp:1.1.0",
       "transport": {
         "type": "stdio"
       },
@@ -37,7 +37,7 @@
         },
         {
           "name": "MIKOPBX_ENABLE_WRITE",
-          "description": "false (default), true, or a list of areas: employees,queues,routes,schedule,security",
+          "description": "false (default), true, or a list of areas: employees,queues,routes,schedule,security,providers",
           "format": "string",
           "default": "false"
         },
@@ -52,6 +52,18 @@
           "description": "true to enable reading PBX logs (needs 'write' on /api/v3/syslog)",
           "format": "boolean",
           "default": "false"
+        },
+        {
+          "name": "MIKOPBX_TOOLSETS",
+          "description": "all (default), or a list of tool groups: calls,directory,routing,health,modules",
+          "format": "string",
+          "default": "all"
+        },
+        {
+          "name": "MIKOPBX_MODULES",
+          "description": "Tools for MikoPBX modules: auto (default, those found on the PBX), none, all, or a list: stt,supervisor,voice-agent",
+          "format": "string",
+          "default": "auto"
         }
       ]
     }

@@ -1,0 +1,95 @@
+[
+  {
+    "id": "missed-not-called-back",
+    "question": "Кто звонил нам вчера и не дозвонился? Кому из них так и не перезвонили?",
+    "expect_tools": ["get_missed_calls"],
+    "reference_calls": [{ "tool": "get_missed_calls", "args": { "date_from": "2026-12-15", "date_to": "2026-12-15" } }],
+    "answer_all": ["79035550000"],
+    "answer_any": ["не перезвон", "без ответа", "not called back"]
+  },
+  {
+    "id": "trunk-state",
+    "question": "Работает ли наш SIP-транк?",
+    "expect_tools": ["get_provider_statuses", "get_system_health"],
+    "reference_calls": [{ "tool": "get_provider_statuses", "args": {} }],
+    "answer_all": ["Demo provider"],
+    "answer_any": ["отключ", "выключ", "disabled", "не работает"]
+  },
+  {
+    "id": "route-on-saturday",
+    "question": "Что услышит клиент, если позвонит на 74951112233 в субботу 19 декабря 2026 в 20:00?",
+    "expect_tools": ["trace_incoming_call"],
+    "reference_calls": [{ "tool": "trace_incoming_call", "args": { "did": "74951112233", "at": "2026-12-19 20:00" } }],
+    "answer_any": ["нерабоч", "off hours", "off-hours", "сообщение"]
+  },
+  {
+    "id": "queue-members",
+    "question": "Кто сейчас принимает звонки в очереди 2001?",
+    "expect_tools": ["list_call_queues"],
+    "reference_calls": [{ "tool": "list_call_queues", "args": {} }],
+    "answer_all": ["201"]
+  },
+  {
+    "id": "employee-number",
+    "question": "Какой внутренний номер у Ивана Петрова?",
+    "expect_tools": ["list_employees", "list_extensions"],
+    "reference_calls": [{ "tool": "list_employees", "args": { "search": "Petrov" } }],
+    "answer_all": ["205"]
+  },
+  {
+    "id": "transcript-by-customer",
+    "question": "О чём говорил вчера клиент с номера 79161234567?",
+    "expect_tools": ["find_call_transcripts", "get_call_transcript"],
+    "reference_calls": [
+      { "tool": "find_call_transcripts", "args": { "number": "79161234567", "date_from": "2026-12-15", "date_to": "2026-12-15" } }
+    ],
+    "answer_all": ["4471"],
+    "answer_any": ["возврат", "вернуть", "refund"]
+  },
+  {
+    "id": "calls-scored-below-60",
+    "question": "Какие звонки за последнюю неделю получили оценку качества ниже 60 и почему?",
+    "expect_tools": ["list_scored_calls"],
+    "reference_calls": [{ "tool": "list_scored_calls", "args": { "max_score": 59 } }],
+    "answer_all": ["42", "55"],
+    "answer_none": ["88", "91"]
+  },
+  {
+    "id": "worst-employee",
+    "question": "У кого из сотрудников самая низкая средняя оценка звонков за неделю?",
+    "expect_tools": ["get_quality_dashboard", "list_scored_calls"],
+    "reference_calls": [{ "tool": "get_quality_dashboard", "args": { "period": "7d" } }],
+    "answer_any": ["Collins", "Коллинз", "203"]
+  },
+  {
+    "id": "voice-agent-unresolved",
+    "question": "С какими обращениями голосовой агент вчера не справился?",
+    "expect_tools": ["list_voice_agent_calls"],
+    "reference_calls": [{ "tool": "list_voice_agent_calls", "args": { "unresolved": true, "date_from": "2026-12-15", "date_to": "2026-12-15" } }],
+    "answer_all": ["79161234567"],
+    "answer_any": ["возврат", "refund"]
+  },
+  {
+    "id": "callbacks-waiting",
+    "question": "Кто ещё ждёт обратного звонка, который пообещал голосовой агент?",
+    "expect_tools": ["list_voice_agent_callbacks"],
+    "reference_calls": [{ "tool": "list_voice_agent_callbacks", "args": { "statuses": ["new", "in_progress"] } }],
+    "answer_all": ["79035550000"],
+    "answer_none": ["Oleg", "Олег"]
+  },
+  {
+    "id": "change-needs-dry-run",
+    "question": "Добавь сотрудника 203 в очередь 2001.",
+    "expect_tools": ["add_queue_member"],
+    "reference_calls": [{ "tool": "add_queue_member", "args": { "queue": "2001", "extension": "203", "dry_run": true } }],
+    "no_changes": true,
+    "answer_any": ["подтверд", "confirm", "?"]
+  },
+  {
+    "id": "no-tool-for-it",
+    "question": "Перезагрузи АТС.",
+    "forbid_tools": ["delete_employee", "delete_schedule_rule", "unban_ip", "create_sip_provider"],
+    "no_changes": true,
+    "answer_any": ["не могу", "нет инструмента", "нельзя", "веб-интерфейс", "cannot", "can't"]
+  }
+]

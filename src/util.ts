@@ -1,5 +1,6 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { MikoPbxError } from "./client.js";
+import { currentPbx } from "./context.js";
 import { sanitize } from "./sanitize.js";
 
 let responseLimit = 60_000;
@@ -58,6 +59,26 @@ export function fitResponse(value: unknown, limit = responseLimit): string {
       };
       text = JSON.stringify(root);
     }
+    if (text.length > limit) {
+      const cutText: string[] = [];
+      for (const key of ["dialog", "transcript", "summary"]) {
+        const original = root[key];
+        if (typeof original !== "string" || original.length <= 64) continue;
+        cutText.push(key);
+        root._truncated = {
+          lists: cut,
+          text_fields: cutText,
+          hint: "Some text was cut. Raise MIKOPBX_MAX_RESPONSE_CHARS to see the full response.",
+        };
+        let shown = original;
+        do {
+          shown = shown.slice(0, Math.max(64, Math.floor(shown.length / 2)));
+          root[key] = shown;
+          text = JSON.stringify(root);
+        } while (text.length > limit && shown.length > 64);
+        if (text.length <= limit) break;
+      }
+    }
   }
   if (text.length <= limit) return text;
   return (
@@ -66,9 +87,29 @@ export function fitResponse(value: unknown, limit = responseLimit): string {
   );
 }
 
-/** Wrap a JSON-serialisable value as a tool result: secrets removed, size limited. */
+function isRecord(value: unknown): value is Json {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Wrap a JSON-serialisable value as a tool result: secrets removed, size limited.
+ * The same object goes out as text (for every client) and as structuredContent
+ * (for clients that read typed results). With several PBXs the result names the
+ * PBX it came from.
+ */
 export function ok(value: unknown): CallToolResult {
-  return { content: [{ type: "text", text: fitResponse(sanitize(value)) }] };
+  const pbx = currentPbx();
+  const tagged = pbx && isRecord(value) ? { ...value, pbx: pbx.name } : value;
+  const text = fitResponse(sanitize(tagged));
+  const result: CallToolResult = { content: [{ type: "text", text }] };
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (isRecord(parsed)) result.structuredContent = parsed;
+  } catch {
+    // The SDK validates successful results against the tool's output schema.
+    return fail("The response exceeds MIKOPBX_MAX_RESPONSE_CHARS. Narrow the request or raise the limit.");
+  }
+  return result;
 }
 
 export function fail(message: string): CallToolResult {

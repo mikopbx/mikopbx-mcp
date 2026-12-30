@@ -33,6 +33,8 @@ jobs:
       - run: npm run build
       - name: MCP handshake (offline, no PBX needed)
         run: npm run handshake
+      - name: Owl mode against a fake station
+        run: node scripts/owl-smoke.mjs
       - name: server.json / manifest.json / Dockerfile in sync with package.json
         run: npm run metadata:check
 

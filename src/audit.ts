@@ -1,4 +1,5 @@
 import { appendFile } from "node:fs/promises";
+import { currentPbx } from "./context.js";
 import { sanitize } from "./sanitize.js";
 
 export interface ChangeRecord {
@@ -21,7 +22,9 @@ export class AuditLog {
   ) {}
 
   async record(change: ChangeRecord): Promise<void> {
-    const line = JSON.stringify(sanitize({ time: new Date().toISOString(), ...change }));
+    // With several PBXs every record names the one that was changed.
+    const pbx = currentPbx()?.name;
+    const line = JSON.stringify(sanitize({ time: new Date().toISOString(), ...(pbx ? { pbx } : {}), ...change }));
     this.stderr(`[mikopbx-mcp] change ${line}`);
     if (!this.file) return;
     try {

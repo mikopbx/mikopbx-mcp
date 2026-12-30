@@ -5,7 +5,29 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
 ### Added
+- Tools for MikoPBX modules, registered when the module answers on the PBX (`MIKOPBX_MODULES`, default `auto`):
+  - speech to text: `find_call_transcripts` (by period, phone number or words that were said) and `get_call_transcript`;
+  - AI Supervisor, local or cloud edition: `list_scored_calls` (with a score filter the module lacks),
+    `get_call_evaluation` and `get_quality_dashboard`;
+  - Voice Agent: `list_voice_agent_calls`, `get_voice_agent_call` and `list_voice_agent_callbacks`.
+- The module check at start-up waits 5 seconds at most: a PBX that answers later gets its module tools added
+  while the server runs (clients are told that the tool list changed).
+- `check_connection` lists these modules: installed, not installed (with what the module gives) or not readable
+  by the key, and the API paths to allow.
+- Several PBXs in one server: `MIKOPBX_PROFILES` names a JSON file with them, every tool takes `pbx`, and
+  `list_pbx_systems` shows what is enabled on each. A tool that changes something requires `pbx`.
+  Write areas, recordings and logs are set per PBX; the change log names the PBX.
+- `MIKOPBX_TOOLSETS`: register only some tool groups (`calls`, `directory`, `routing`, `health`, `modules`).
+- Every tool returns `structuredContent` next to the text; `check_connection`, `list_pbx_systems` and the module
+  tools declare an `outputSchema`.
+- Write tools: `update_employee` and `delete_employee` (area `employees`), `create_call_queue` (`queues`),
+  `create_ivr_menu` and `create_outbound_route` (`routes`), `create_sip_provider` (new area `providers`).
+- `list_sound_files`, for the greeting of an IVR menu or a holiday rule.
+- An eval set: `evals/cases.json` holds questions with the tools and facts expected in the answer;
+  `npm run eval` asks a Claude model against a fake PBX, and the test suite checks the cases without a model.
 - `trace_incoming_call`: what the PBX does with an outside call at a given moment. It applies the off-hours rules
   and the incoming rules the way MikoPBX builds its dialplan and shows what is behind each destination
   (IVR options, queue members, forwarding, the default route).
@@ -17,10 +39,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `list_pbx_logs` and `read_pbx_log`, registered only with `MIKOPBX_ALLOW_LOGS=true`.
 - Write tools: `set_employee_forwarding` (area `employees`), `add_holiday` and `delete_schedule_rule`
   (new area `schedule`), `unban_ip` (new area `security`).
+- Owl mode (`MIKOPBX_OWL_TURN_TOKEN`): serves the tools of ModuleOwlAgent for one chat turn; changes are approved on the PBX.
+- `MIKOPBX_TLS_SPKI_SHA256`: pin the public key of the PBX certificate instead of trusting a CA.
 - `check_connection` also checks `/api/v3/time-settings` and `/api/v3/conference-rooms`.
 
 ### Changed
 - The `call_route` prompt uses the trace tools instead of asking the model to combine four lists.
+- `MIKOPBX_ENABLE_WRITE=true` now also enables the new `providers` area. The `routes` area also needs `write`
+  on `/api/v3/ivr-menu` and `/api/v3/outbound-routes` for its new tools.
+- `check_connection` also checks `/api/v3/sound-files`.
 
 ## [1.0.0] - 2026-12-17
 
@@ -69,5 +96,7 @@ Found on a live MikoPBX 2026.9.5:
   `remove_queue_member`, `set_incoming_route_destination`.
 - API key or login authentication, self-signed certificate options, stdio and Streamable HTTP.
 
+[Unreleased]: https://github.com/mikopbx/mikopbx-mcp/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/mikopbx/mikopbx-mcp/releases/tag/v1.1.0
 [1.0.0]: https://github.com/mikopbx/mikopbx-mcp/releases/tag/v1.0.0
 [0.1.0]: https://github.com/mikopbx/mikopbx-mcp/commits/main

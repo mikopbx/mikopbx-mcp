@@ -1,5 +1,5 @@
 import { MikoPbxError, type MikoPbxClient } from "./client.js";
-import type { WriteArea } from "./config.js";
+import type { Config, WriteArea } from "./config.js";
 
 /** One API path (as named in MikoPBX -> System -> API keys) and the tools that need it. */
 export interface PathNeed {
@@ -51,16 +51,52 @@ export const READ_PATHS: PathNeed[] = [
   { path: "/api/v3/advice", probe: "/advice", tools: ["get_system_health"] },
   { path: "/api/v3/time-settings", probe: "/time-settings", tools: ["trace_incoming_call"] },
   { path: "/api/v3/conference-rooms", probe: "/conference-rooms", tools: ["list_conference_rooms"] },
+  { path: "/api/v3/sound-files", probe: "/sound-files", query: { limit: 1 }, tools: ["list_sound_files"] },
 ];
 
 /** "write" rights each write area needs, in addition to "read". */
 export const WRITE_PATHS: Record<WriteArea, { paths: string[]; tools: string[] }> = {
-  employees: { paths: ["/api/v3/employees"], tools: ["create_employee", "set_employee_forwarding"] },
-  queues: { paths: ["/api/v3/call-queues"], tools: ["add_queue_member", "remove_queue_member"] },
-  routes: { paths: ["/api/v3/incoming-routes"], tools: ["set_incoming_route_destination"] },
+  employees: {
+    paths: ["/api/v3/employees"],
+    tools: ["create_employee", "update_employee", "delete_employee", "set_employee_forwarding"],
+  },
+  queues: { paths: ["/api/v3/call-queues"], tools: ["create_call_queue", "add_queue_member", "remove_queue_member"] },
+  routes: {
+    paths: ["/api/v3/incoming-routes", "/api/v3/ivr-menu", "/api/v3/outbound-routes"],
+    tools: ["set_incoming_route_destination", "create_ivr_menu", "create_outbound_route"],
+  },
   schedule: { paths: ["/api/v3/off-work-times"], tools: ["add_holiday", "delete_schedule_rule"] },
   security: { paths: ["/api/v3/firewall"], tools: ["unban_ip"] },
+  providers: { paths: ["/api/v3/sip-providers"], tools: ["create_sip_provider"] },
 };
+
+/** What a PBX must have switched on for a tool to run on it. */
+export type ToolRequirement = { kind: "write"; area: WriteArea } | { kind: "recordings" } | { kind: "logs" };
+
+const RECORDING_TOOLS = new Set(["get_call_recording"]);
+const LOG_TOOLS = new Set(["list_pbx_logs", "read_pbx_log"]);
+
+export function toolRequirement(name: string): ToolRequirement | undefined {
+  for (const [area, need] of Object.entries(WRITE_PATHS) as Array<[WriteArea, { tools: string[] }]>) {
+    if (need.tools.includes(name)) return { kind: "write", area };
+  }
+  if (RECORDING_TOOLS.has(name)) return { kind: "recordings" };
+  if (LOG_TOOLS.has(name)) return { kind: "logs" };
+  return undefined;
+}
+
+/** Why a tool may not run on this PBX, or undefined when it may. */
+export function requirementProblem(name: string, config: Config): string | undefined {
+  const need = toolRequirement(name);
+  if (!need) return undefined;
+  const pbx = config.name ? `PBX "${config.name}"` : "this PBX";
+  if (need.kind === "write" && !config.writeAreas.has(need.area)) {
+    return `${name} is not enabled for ${pbx}: its write area "${need.area}" is off there.`;
+  }
+  if (need.kind === "recordings" && !config.allowRecordings) return `Call recordings are not enabled for ${pbx}.`;
+  if (need.kind === "logs" && !config.allowLogs) return `PBX logs are not enabled for ${pbx}.`;
+  return undefined;
+}
 
 export interface PermissionReport {
   readable: string[];

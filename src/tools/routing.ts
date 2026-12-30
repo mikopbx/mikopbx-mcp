@@ -154,4 +154,31 @@ export function registerRoutingTools(server: McpServer, client: MikoPbxClient): 
         });
       }),
   );
+  server.registerTool(
+    "list_sound_files",
+    {
+      title: "Sound files",
+      description:
+        "Sound files on the PBX with their id: greetings and messages (custom) and music on hold (moh). " +
+        "Use the id as sound_file_id in add_holiday and create_ivr_menu.",
+      inputSchema: {
+        category: z.enum(["custom", "moh"]).optional().describe("custom: greetings and messages (default); moh: music on hold"),
+        search: z.string().max(100).optional().describe("Part of the file name"),
+      },
+      annotations: READ_ONLY,
+    },
+    ({ category, search }) =>
+      run(async () => {
+        const files = await client.get<Row[]>("/sound-files", { category: category ?? "custom", search, limit: 500 });
+        return ok({
+          category: category ?? "custom",
+          sound_files: files.map((f) => ({
+            id: String(f.id),
+            name: f.name,
+            description: f.description || undefined,
+            duration: f.duration || undefined,
+          })),
+        });
+      }),
+  );
 }
