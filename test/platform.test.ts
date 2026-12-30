@@ -122,6 +122,15 @@ describe("several PBXs (MIKOPBX_PROFILES)", () => {
     expect(() => loadConfig({ MIKOPBX_PROFILES: "/nonexistent/pbx.json" })).toThrow(ConfigError);
   });
 
+  it("pins a certificate key per PBX and keeps Owl mode to one PBX", () => {
+    const pin = "sha256:" + "ab".repeat(32);
+    const file = profilesFile({ pbx: { a: { url: "https://a", api_key: "k", tls_spki_sha256: pin.toUpperCase() }, b: { url: "https://b", api_key: "k" } } });
+    const config = loadConfig({ MIKOPBX_PROFILES: file });
+    expect(config.profiles!.map((c) => c.tlsSpkiSha256)).toEqual([pin, undefined]);
+    expect(() => loadConfig({ MIKOPBX_PROFILES: profilesFile({ pbx: { a: { url: "http://a", api_key: "k", tls_spki_sha256: pin } } }) })).toThrow(/https/);
+    expect(() => loadConfig({ MIKOPBX_PROFILES: file, MIKOPBX_OWL_TURN_TOKEN: "owl_t_0123456789abcdef0123" })).toThrow(/one PBX/);
+  });
+
   const office: Config = { ...baseConfig, name: "office", baseUrl: "https://office.test", apiKey: "office-key", writeAreas: new Set(["queues"] as const) };
   const shop: Config = { ...baseConfig, name: "shop", baseUrl: "https://shop.test", apiKey: "shop-key", allowRecordings: true };
   const two: Partial<Config> = { ...office, profiles: [office, shop] };

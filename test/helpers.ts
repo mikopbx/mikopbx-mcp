@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createClient, type FetchLike } from "../src/client.js";
+import { createClient, MikoPbxClient, type FetchLike } from "../src/client.js";
 import type { Config } from "../src/config.js";
 import { AuditLog } from "../src/audit.js";
 import type { ModuleId } from "../src/modules.js";
+import { createOwlServer, OwlStation } from "../src/owl.js";
 import { createServer } from "../src/server.js";
 
 /** Responses recorded from MikoPBX 2026.9.5 (official Docker image, demo data). */
@@ -20,6 +21,8 @@ export interface Recorded {
   query: Record<string, string>;
   body?: unknown;
   auth?: string;
+  /** X-Module-Owl-Turn (Owl mode). */
+  turn?: string;
 }
 
 export type Route = (req: Recorded) => { status?: number; body: string } | undefined;
@@ -36,6 +39,7 @@ export function fakeFetch(route: Route): { fetch: FetchLike; requests: Recorded[
       query: Object.fromEntries(u.searchParams),
       body: init.body ? JSON.parse(init.body) : undefined,
       auth: init.headers.Authorization,
+      turn: init.headers["X-Module-Owl-Turn"],
     };
     requests.push(req);
     const res = route(req);
@@ -140,3 +144,42 @@ export const fixtures: Route = (req) => {
   const body = map[req.path];
   return body ? { body } : undefined;
 };
+
+export const OWL_TOKEN = "owl_t_" + "s".repeat(43);
+
+const ok = (data: unknown) => ({ body: JSON.stringify({ result: true, data, messages: [] }) });
+
+/** Fake ModuleOwlAgent: the catalog and the outcomes of `agent-tools:call` / `:result` by tool name / call_id. */
+export function owlModule(
+  tools: unknown[],
+  onCall: (body: { call_id: string; name: string; args: unknown }) => unknown,
+  onResult: (callId: string) => unknown = () => undefined,
+): Route {
+  return (req) => {
+    if (req.path === "/module-owl-agent/agent-tools") return ok({ tools, mode: "safe", mode_until: null, limits: { tool_timeout_ms: 20000 } });
+    if (req.path === "/module-owl-agent/agent-tools:call") {
+      const outcome = onCall(req.body as { call_id: string; name: string; args: unknown });
+      return outcome ? ok(outcome) : undefined;
+    }
+    const id = /^\/module-owl-agent\/agent-tools\/(.+):result$/.exec(req.path)?.[1];
+    return id ? ok(onResult(id)) : undefined;
+  };
+}
+
+/** The server in Owl mode against a fake station; waiting takes no time and is recorded in `slept`. */
+export async function connectOwl(config: Partial<Config>, route: Route) {
+  const { fetch, requests } = fakeFetch(route);
+  const cfg: Config = { ...baseConfig, apiKey: undefined, owlTurnToken: OWL_TOKEN, ...config };
+  const slept: number[] = [];
+  const station = new OwlStation(cfg, fetch, async (ms) => void slept.push(ms));
+  const owl = await createOwlServer(cfg, station, () => createServer(cfg, new MikoPbxClient(cfg, fetch)));
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await Promise.all([owl.server.connect(serverTransport), client.connect(clientTransport)]);
+
+  async function call(name: string, args: Record<string, unknown> = {}, _meta?: Record<string, unknown>) {
+    const res = await client.callTool({ name, arguments: args, _meta });
+    return { isError: Boolean(res.isError), text: (res.content as Array<{ text: string }>)[0]?.text ?? "" };
+  }
+  return { client, call, requests, slept, owl };
+}

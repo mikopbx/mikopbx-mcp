@@ -1,4 +1,5 @@
-import { Agent, fetch as undiciFetch } from "undici";
+import { fetch as undiciFetch, type Agent } from "undici";
+import { createDispatcher } from "./tls.js";
 import { MIN_MIKOPBX_VERSION } from "./version.js";
 
 const OLD_PBX_HINT =
@@ -19,6 +20,7 @@ export type FetchLike = (
     body?: string;
     signal?: AbortSignal;
     dispatcher?: unknown;
+    redirect?: "manual";
   },
 ) => Promise<{ status: number; text(): Promise<string> }>;
 
@@ -71,13 +73,7 @@ export class MikoPbxClient {
     private readonly config: Config,
     fetchImpl?: FetchLike,
   ) {
-    if (config.insecureTls || config.caCert) {
-      this.dispatcher = new Agent({
-        connect: config.insecureTls
-          ? { rejectUnauthorized: false }
-          : { ca: config.caCert },
-      });
-    }
+    this.dispatcher = createDispatcher(config);
     this.fetchImpl = fetchImpl ?? (undiciFetch as unknown as FetchLike);
   }
 
@@ -293,7 +289,7 @@ export class RoutedClient extends MikoPbxClient {
 
   constructor(profiles: readonly Config[], fetchImpl?: FetchLike) {
     // The base class is only a type here; its own connection is never used.
-    super({ ...profiles[0]!, insecureTls: false, caCert: undefined }, fetchImpl);
+    super({ ...profiles[0]!, insecureTls: false, caCert: undefined, tlsSpkiSha256: undefined }, fetchImpl);
     for (const profile of profiles) this.clients.set(profile.name ?? "", new MikoPbxClient(profile, fetchImpl));
     this.fallback = this.clients.get(profiles[0]!.name ?? "")!;
   }

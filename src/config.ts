@@ -33,6 +33,10 @@ export interface Config {
   insecureTls: boolean;
   /** PEM bundle to trust in addition to the system CAs. */
   caCert?: string;
+  /** "sha256:<hex>" of the certificate's public key: checked instead of the CA chain. */
+  tlsSpkiSha256?: string;
+  /** Owl mode (src/owl.ts): token of one chat turn of ModuleOwlAgent. */
+  owlTurnToken?: string;
   timeoutMs: number;
   /** Largest tool response, in characters; longer lists are cut. */
   maxResponseChars: number;
@@ -121,9 +125,12 @@ interface RawPbx {
   login?: string;
   password?: string;
   caCertFile?: string;
+  tlsSpkiSha256?: string;
+  /** Owl mode: the turn token stands in for an API key. */
+  owlTurnToken?: string;
 }
 
-function connection(raw: RawPbx): Pick<Config, "baseUrl" | "apiKey" | "login" | "password" | "caCert"> {
+function connection(raw: RawPbx): Pick<Config, "baseUrl" | "apiKey" | "login" | "password" | "caCert" | "tlsSpkiSha256"> {
   const urlName = raw.source === "env" ? "MIKOPBX_URL" : `${raw.source}: url`;
   const rawUrl = raw.url?.trim();
   if (!rawUrl) {
@@ -142,7 +149,8 @@ function connection(raw: RawPbx): Pick<Config, "baseUrl" | "apiKey" | "login" | 
   const apiKey = raw.apiKey?.trim() || undefined;
   const login = raw.login?.trim() || undefined;
   const password = raw.password || undefined;
-  if (!apiKey && !(login && password)) {
+  // Owl mode signs in with the turn token instead.
+  if (!raw.owlTurnToken && !apiKey && !(login && password)) {
     throw new ConfigError(
       raw.source === "env"
         ? "Set MIKOPBX_API_KEY (recommended) or both MIKOPBX_LOGIN and MIKOPBX_PASSWORD."
@@ -160,7 +168,15 @@ function connection(raw: RawPbx): Pick<Config, "baseUrl" | "apiKey" | "login" | 
       );
     }
   }
-  return { baseUrl: url.origin + url.pathname.replace(/\/+$/, ""), apiKey, login, password, caCert };
+  const spkiName = raw.source === "env" ? "MIKOPBX_TLS_SPKI_SHA256" : `${raw.source}: tls_spki_sha256`;
+  const tlsSpkiSha256 = raw.tlsSpkiSha256?.trim().toLowerCase() || undefined;
+  if (tlsSpkiSha256 && !/^sha256:[0-9a-f]{64}$/.test(tlsSpkiSha256)) {
+    throw new ConfigError(`${spkiName} must look like sha256:<64 hex digits>.`);
+  }
+  if (tlsSpkiSha256 && url.protocol !== "https:") {
+    throw new ConfigError(`${spkiName} needs an https:// ${raw.source === "env" ? "MIKOPBX_URL" : "url"}.`);
+  }
+  return { baseUrl: url.origin + url.pathname.replace(/\/+$/, ""), apiKey, login, password, caCert, tlsSpkiSha256 };
 }
 
 const PROFILE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
@@ -171,6 +187,7 @@ const PROFILE_KEYS = new Set([
   "password",
   "insecure_tls",
   "ca_cert",
+  "tls_spki_sha256",
   "enable_write",
   "allow_recordings",
   "allow_logs",
@@ -201,7 +218,7 @@ function str(value: unknown, where: string): string | undefined {
  * enable_write, allow_recordings, allow_logs, insecure_tls and timeout_ms default
  * to the MIKOPBX_* variables of the same meaning. The default PBX comes first.
  */
-export function loadProfiles(file: string, shared: Omit<Config, "baseUrl" | "apiKey" | "login" | "password" | "caCert">): Config[] {
+export function loadProfiles(file: string, shared: Omit<Config, "baseUrl" | "apiKey" | "login" | "password" | "caCert" | "tlsSpkiSha256">): Config[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(file, "utf8"));
@@ -247,6 +264,7 @@ export function loadProfiles(file: string, shared: Omit<Config, "baseUrl" | "api
         login: str(p.login, `${where}: login`),
         password: str(p.password, `${where}: password`),
         caCertFile: str(p.ca_cert, `${where}: ca_cert`),
+        tlsSpkiSha256: str(p.tls_spki_sha256, `${where}: tls_spki_sha256`),
       }),
       name,
       writeAreas: writeText === undefined ? shared.writeAreas : parseWriteAreas(writeText, `${where}: enable_write`),
@@ -284,8 +302,13 @@ export function readableByOthers(file: string): boolean {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const owlTurnToken = env.MIKOPBX_OWL_TURN_TOKEN?.trim() || undefined;
+  if (owlTurnToken && !/^owl_t_[A-Za-z0-9_-]{16,}$/.test(owlTurnToken)) {
+    throw new ConfigError("MIKOPBX_OWL_TURN_TOKEN is not a turn token of the Owl module.");
+  }
   const shared = {
-    writeAreas: parseWriteAreas(env.MIKOPBX_ENABLE_WRITE),
+    // In Owl mode changes go through the station's approval flow only.
+    writeAreas: owlTurnToken ? new Set<WriteArea>() : parseWriteAreas(env.MIKOPBX_ENABLE_WRITE),
     allowRecordings: flag(env.MIKOPBX_ALLOW_RECORDINGS),
     allowLogs: flag(env.MIKOPBX_ALLOW_LOGS),
     insecureTls: flag(env.MIKOPBX_INSECURE_TLS),
@@ -301,6 +324,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (env.MIKOPBX_URL?.trim()) {
       throw new ConfigError("Set either MIKOPBX_URL (one PBX) or MIKOPBX_PROFILES (several), not both.");
     }
+    if (owlTurnToken) throw new ConfigError("Owl mode (MIKOPBX_OWL_TURN_TOKEN) works with one PBX: unset MIKOPBX_PROFILES.");
     const profiles = loadProfiles(profilesFile, shared);
     return { ...profiles[0]!, profiles };
   }
@@ -314,6 +338,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       login: env.MIKOPBX_LOGIN,
       password: env.MIKOPBX_PASSWORD,
       caCertFile: env.MIKOPBX_CA_CERT,
+      tlsSpkiSha256: env.MIKOPBX_TLS_SPKI_SHA256,
+      owlTurnToken,
     }),
+    owlTurnToken,
   };
 }
