@@ -63,8 +63,5 @@
     "@types/node": "^22.0.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
-  },
-  "config": {
-    "image": "ghcr.io/mikopbx/mikopbx-mcp"
   }
 }

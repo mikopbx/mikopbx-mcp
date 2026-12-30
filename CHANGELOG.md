@@ -5,6 +5,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- The MCP Registry entry (`server.json`) points to the npm package instead of a Docker image.
+
+### Removed
+- The Docker image: `Dockerfile`, its CI and release jobs, and the instructions. It was never published. Run the server
+  with the `.mcpb` extension, npm or from source; HTTP mode works without Docker.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added

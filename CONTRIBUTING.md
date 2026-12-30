@@ -57,5 +57,5 @@ on a real PBX.
 ## Pull requests
 
 - Keep them small and focused; add a line to `CHANGELOG.md` under the unreleased version.
-- CI must pass (tests on Node 22 and 24, the Node 20 start-up check, `.mcpb` and Docker builds).
+- CI must pass (tests on Node 22 and 24, the Node 20 start-up check and the `.mcpb` build).
 - Do not change the version; maintainers do that when releasing.

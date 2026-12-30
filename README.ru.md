@@ -12,7 +12,7 @@ MCP-сервер для [MikoPBX](https://github.com/mikopbx/Core), открыт
 инструментов записи включаются по областям, с пробным запуском (dry run) и журналом изменений.
 
 - Нужна **MikoPBX 2026.1 или новее** (REST API v3). Проверено на MikoPBX 2026.9.5 (официальный Docker-образ).
-- Нужен **Node.js 20.18.1 или новее**, либо Docker.
+- Нужен **Node.js 20.18.1 или новее**.
 
 [English](README.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
@@ -226,7 +226,6 @@ ModuleCloudAISupervisor) и голосовой агент (`voice-agent`, Module
 - **Расширение Claude Desktop**: скачайте `mikopbx-mcp-<версия>.mcpb` со страницы
   [Releases](https://github.com/mikopbx/mikopbx-mcp/releases) и откройте; Claude Desktop спросит адрес АТС и ключ.
 - **npm** (после публикации): `npx -y mikopbx-mcp`
-- **Docker** (после публикации): `ghcr.io/mikopbx/mikopbx-mcp:latest`, для `linux/amd64` и `linux/arm64`
 - **Из исходников**:
 
   ```bash
@@ -297,9 +296,9 @@ ModuleCloudAISupervisor) и голосовой агент (`voice-agent`, Module
 `ANTHROPIC_API_KEY`), запуск платный. Подробнее — раздел *Evals* в английском README.
 
 См. разделы *Development* и *Releasing* в [английском README](README.md#development) и [CONTRIBUTING.md](CONTRIBUTING.md).
-Версия хранится только в `package.json`; `npm run metadata` переносит её, имя в MCP Registry и Docker-образ
-в `server.json`, `manifest.json` и Dockerfile. Сменить владельца или имя:
-`npm run metadata -- --name io.github.<владелец>/mikopbx-mcp --image ghcr.io/<владелец>/mikopbx-mcp`.
+Версия хранится только в `package.json`; `npm run metadata` переносит её, имя npm-пакета и имя в MCP Registry
+в `server.json` и `manifest.json`. Сменить владельца или имя:
+`npm run metadata -- --name io.github.<владелец>/mikopbx-mcp`.
 
 ## Лицензия
 
