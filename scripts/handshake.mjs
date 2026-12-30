@@ -1,7 +1,7 @@
 // Offline check of a built server: starts it over stdio (no PBX needed) and
 // lists tools and prompts. Usage: node scripts/handshake.mjs [command args...]
-// Default command: node dist/index.js. Example for Docker:
-//   node scripts/handshake.mjs docker run -i --rm -e MIKOPBX_URL -e MIKOPBX_API_KEY mikopbx-mcp:test
+// Default command: node dist/index.js. Example for the npm package:
+//   node scripts/handshake.mjs npx -y mikopbx-mcp
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 

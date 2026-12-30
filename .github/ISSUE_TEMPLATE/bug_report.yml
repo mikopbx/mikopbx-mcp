@@ -25,7 +25,7 @@ body:
     id: install
     attributes:
       label: How do you run it
-      options: [Claude Desktop extension (.mcpb), npx, Docker, From source, Other]
+      options: [Claude Desktop extension (.mcpb), npx, From source, Other]
     validations:
       required: true
   - type: input

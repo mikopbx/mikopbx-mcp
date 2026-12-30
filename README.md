@@ -14,7 +14,7 @@ It talks to the MikoPBX REST API v3 (`/pbxcore/api/v3`). It is **read-only by de
 tools can be switched on per area, with a dry run and a change log. One server can work with several PBXs.
 
 - Requires **MikoPBX 2026.1 or later** (REST API v3). Tested against MikoPBX 2026.9.5 (official Docker image).
-- Requires **Node.js 20.18.1 or later**, or Docker.
+- Requires **Node.js 20.18.1 or later**.
 
 [Русская версия](README.ru.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
@@ -236,14 +236,12 @@ Pick one:
   [Releases](https://github.com/mikopbx/mikopbx-mcp/releases) page and open it; Claude Desktop asks for the
   PBX address and API key.
 - **npm** (once published): `npx -y mikopbx-mcp`
-- **Docker** (once published): `ghcr.io/mikopbx/mikopbx-mcp:latest`, for `linux/amd64` and `linux/arm64`
 - **From source**:
 
   ```bash
   git clone https://github.com/mikopbx/mikopbx-mcp.git && cd mikopbx-mcp
   npm ci && npm run build      # dist/index.js is the server
   npm run mcpb                 # optional: build/mikopbx-mcp-<version>.mcpb
-  docker build -t mikopbx-mcp .  # optional: local image
   ```
 
 ## Client setup
@@ -262,25 +260,6 @@ Easiest: open the `.mcpb` file (see Install). Or edit `claude_desktop_config.jso
     "mikopbx": {
       "command": "npx",
       "args": ["-y", "mikopbx-mcp"],
-      "env": {
-        "MIKOPBX_URL": "https://pbx.example.com",
-        "MIKOPBX_API_KEY": "your-api-key",
-        "MIKOPBX_INSECURE_TLS": "true"
-      }
-    }
-  }
-}
-```
-
-With Docker:
-
-```json
-{
-  "mcpServers": {
-    "mikopbx": {
-      "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "MIKOPBX_URL", "-e", "MIKOPBX_API_KEY", "-e", "MIKOPBX_INSECURE_TLS",
-               "ghcr.io/mikopbx/mikopbx-mcp:latest"],
       "env": {
         "MIKOPBX_URL": "https://pbx.example.com",
         "MIKOPBX_API_KEY": "your-api-key",
@@ -324,14 +303,15 @@ claude mcp add --transport stdio \
 ### ChatGPT (developer mode) and other remote clients
 
 ChatGPT connects to remote MCP servers over HTTPS. Run the server in HTTP mode behind HTTPS
-(reverse proxy or tunnel):
+(reverse proxy or tunnel). Build from source as described under [Install](#install) and run from the checkout:
 
 ```bash
-docker run -d --name mikopbx-mcp -p 8080:8080 \
-  -e MIKOPBX_URL=https://pbx.example.com -e MIKOPBX_API_KEY=your-read-only-key \
-  -e MCP_HTTP_PORT=8080 -e MCP_HTTP_HOST=0.0.0.0 -e MCP_HTTP_TOKEN=$(openssl rand -hex 24) \
-  ghcr.io/mikopbx/mikopbx-mcp:latest
+export MCP_HTTP_TOKEN=$(openssl rand -hex 24); echo "$MCP_HTTP_TOKEN"
+MIKOPBX_URL=https://pbx.example.com MIKOPBX_API_KEY=your-read-only-key \
+  MCP_HTTP_PORT=8080 node dist/index.js
 ```
+
+Once the npm package is published, you can replace `node dist/index.js` with `npx -y mikopbx-mcp`.
 
 In ChatGPT add a connector with URL `https://your-host/mcp/<MCP_HTTP_TOKEN>` and *No authentication*:
 the token in the path is the secret, so treat the URL like a password and use a read-only API key.
@@ -399,20 +379,19 @@ then use the container IP (not `localhost`, which bypasses API-key rights). See 
 
 ## Releasing
 
-The version lives in `package.json` only. `npm run metadata` copies it, the package name for the
-MCP Registry (`mcpName`) and the Docker image into `server.json`, `manifest.json` and the Dockerfile;
-CI fails if they drift.
+The version lives in `package.json` only. `npm run metadata` copies it, the npm package name and the
+MCP Registry name (`mcpName`) into `server.json` and `manifest.json`; CI fails if they drift.
 
 1. Update `CHANGELOG.md`, run `npm version <x.y.z> --no-git-tag-version`, then `npm run metadata`, commit.
 2. Push a tag `v<x.y.z>`. The Release workflow tests, builds the `.mcpb` and creates a GitHub Release.
 3. Publishing is opt-in through repository variables (Settings → Secrets and variables → Actions → Variables):
    `PUBLISH_NPM=true` (needs an `NPM_TOKEN` secret or npm trusted publishing; npm provenance needs a public repository),
-   `PUBLISH_GHCR=true` (multi-arch image), `PUBLISH_MCP_REGISTRY=true` (needs both, runs after them).
+   `PUBLISH_MCP_REGISTRY=true` (the entry points to the npm package, so it needs `PUBLISH_NPM=true` and runs after it).
 
 To publish under another name or owner, for example a MikoPBX organization:
 
 ```bash
-npm run metadata -- --name io.github.mikopbx/mikopbx-mcp --image ghcr.io/mikopbx/mikopbx-mcp
+npm run metadata -- --name io.github.mikopbx/mikopbx-mcp
 ```
 
 Then update the repository URLs in `package.json`. Names starting with `io.github.<owner>/` are verified

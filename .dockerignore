@@ -1,9 +1,0 @@
-node_modules
-dist
-test
-scripts
-.git
-*.md
-build
-.github
-coverage

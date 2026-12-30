@@ -1,13 +1,14 @@
 # Runs when a version tag (v1.2.3) is pushed, or by hand from the Actions tab
-# ("Run workflow") to publish the version in package.json from main.
+# ("Run workflow") to publish the MCP Registry entry for the version in
+# package.json from main.
 #
 # On a tag push, the GitHub Release with the .mcpb file is always created, and
 # the rest is published only when the matching repository variable is "true"
 # (Settings > Secrets and variables > Actions > Variables):
 #   PUBLISH_NPM           - npm package (needs NPM_TOKEN secret or npm trusted publishing)
-#   PUBLISH_GHCR          - Docker image to ghcr.io (amd64 + arm64)
-#   PUBLISH_MCP_REGISTRY  - entry in the official MCP Registry (lists the Docker image)
-# Run by hand, it creates no GitHub Release and publishes only what is ticked.
+#   PUBLISH_MCP_REGISTRY  - entry in the official MCP Registry (lists the npm package,
+#                           so it needs PUBLISH_NPM too)
+# Run by hand, it creates no GitHub Release and publishes nothing to npm.
 name: Release
 
 on:
@@ -15,12 +16,8 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
-      publish_ghcr:
-        description: Publish the Docker image to ghcr.io
-        type: boolean
-        default: false
       publish_mcp_registry:
-        description: Publish the entry in the MCP Registry (needs the Docker image)
+        description: Publish the entry in the MCP Registry (this version must already be on npm)
         type: boolean
         default: false
 
@@ -31,9 +28,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.meta.outputs.version }}
-      image: ${{ steps.meta.outputs.image }}
-      mcp_name: ${{ steps.meta.outputs.mcp_name }}
+      npm_package: ${{ steps.meta.outputs.npm_package }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -50,9 +45,8 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
             echo "::error::Run by hand only from main"; exit 1
           fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "image=$(node -p 'require("./package.json").config.image')" >> "$GITHUB_OUTPUT"
-          echo "mcp_name=$(node -p 'require("./package.json").mcpName')" >> "$GITHUB_OUTPUT"
+          NAME=$(node -p 'require("./package.json").name')
+          echo "npm_package=$NAME@$VERSION" >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
@@ -101,46 +95,13 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --access public --provenance
 
-  ghcr:
-    needs: verify
-    if: >-
-      (github.event_name == 'push' && vars.PUBLISH_GHCR == 'true') ||
-      (github.event_name == 'workflow_dispatch' && inputs.publish_ghcr)
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v5
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ${{ needs.verify.outputs.image }}:${{ needs.verify.outputs.version }}
-            ${{ needs.verify.outputs.image }}:latest
-          build-args: |
-            VERSION=${{ needs.verify.outputs.version }}
-            MCP_NAME=${{ needs.verify.outputs.mcp_name }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
   mcp-registry:
-    needs: [verify, npm, ghcr]
-    # Runs after the image is pushed, also when npm is switched off.
+    needs: [verify, npm]
+    # On a tag, runs after npm publish succeeds. By hand the npm job is skipped,
+    # and the package must have been published before.
     if: >-
-      always() && needs.verify.result == 'success' && needs.ghcr.result == 'success' &&
-      needs.npm.result != 'failure' && needs.npm.result != 'cancelled' &&
-      ((github.event_name == 'push' && vars.PUBLISH_MCP_REGISTRY == 'true') ||
+      always() && needs.verify.result == 'success' &&
+      ((github.event_name == 'push' && needs.npm.result == 'success' && vars.PUBLISH_MCP_REGISTRY == 'true') ||
        (github.event_name == 'workflow_dispatch' && inputs.publish_mcp_registry))
     runs-on: ubuntu-latest
     permissions:
@@ -148,6 +109,15 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v5
+      - name: The npm package must be available
+        env:
+          PACKAGE: ${{ needs.verify.outputs.npm_package }}
+        run: |
+          for _ in 1 2 3 4 5 6; do
+            if [ -n "$(npm view "$PACKAGE" version 2>/dev/null)" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "::error::$PACKAGE is not on npm; publish it first"; exit 1
       - name: Install mcp-publisher
         run: |
           curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
