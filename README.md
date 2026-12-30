@@ -100,6 +100,8 @@ takes `dry_run: true` to show what would change without changing it. Each real c
 | `providers` | `create_sip_provider` | New SIP trunk; the password goes to the PBX and is never shown again | `/api/v3/sip-providers` |
 
 Every new number is checked to be free, and every destination to exist, before anything is created.
+Grant `read` on `/api/v3/extensions` for number and destination checks, `/api/v3/providers` for SIP trunk and outbound route creation,
+and `/api/v3/sound-files` for IVR greetings. Deletion previews include queue membership when the key has `read` on `/api/v3/call-queues`.
 
 Prompts (ready-made requests your client can offer as commands):
 

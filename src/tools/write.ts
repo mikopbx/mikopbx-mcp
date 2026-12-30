@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { AuditLog, ChangeRecord } from "../audit.js";
-import type { MikoPbxClient } from "../client.js";
+import { MikoPbxError, type MikoPbxClient } from "../client.js";
 import type { WriteArea } from "../config.js";
 import { InputError, ok, run } from "../util.js";
 import { mapLimited, type Row, text } from "./common.js";
@@ -582,17 +582,23 @@ export function registerWriteTools(
           };
           if (dry_run) {
             const numbers = new Set([number, String(card.mobile_number ?? "")].filter(Boolean));
-            const queues = await client.get<Queue[]>("/call-queues");
-            const full = await mapLimited(queues, 5, (q) => client.get<Queue>(`/call-queues/${encodeURIComponent(q.id)}`));
-            const memberOf = full.filter((q) => (q.members ?? []).some((m) => numbers.has(m.extension)));
+            let memberOf: Queue[] | undefined;
+            try {
+              const queues = await client.get<Queue[]>("/call-queues");
+              const full = await mapLimited(queues, 5, (q) => client.get<Queue>(`/call-queues/${encodeURIComponent(q.id)}`));
+              memberOf = full.filter((q) => (q.members ?? []).some((m) => numbers.has(m.extension)));
+            } catch (err) {
+              if (!(err instanceof MikoPbxError) || (err.status !== 401 && err.status !== 403)) throw err;
+            }
             return ok({
               dry_run: true,
               would_delete: before,
-              would_leave_queues: memberOf.map((q) => ({
+              would_leave_queues: memberOf?.map((q) => ({
                 queue: q.extension,
                 name: q.name,
                 members_left: (q.members ?? []).filter((m) => !numbers.has(m.extension)).length,
               })),
+              queues_note: memberOf === undefined ? "Queue membership could not be checked: the key needs 'read' on /api/v3/call-queues." : undefined,
               note: "MikoPBX refuses the deletion while routes, IVR menus, off-hours rules or other employees' forwarding point to this number.",
             });
           }
@@ -929,7 +935,7 @@ export function registerWriteTools(
             host: args.host,
             port: args.port ?? 5060,
             username: args.username,
-            password: args.password ? "set" : undefined,
+            password_supplied: Boolean(args.password),
             transport: args.transport ?? "udp,tcp",
           };
           if (args.dry_run) return ok({ dry_run: true, would_create: plan });
@@ -945,7 +951,15 @@ export function registerWriteTools(
             if (args.host) body.host = args.host;
             if (args.username) body.username = args.username;
             if (args.password) body.secret = args.password;
-            const created = await client.post<Row>("/sip-providers", body);
+            let created: Row;
+            try {
+              created = await client.post<Row>("/sip-providers", body);
+            } catch (err) {
+              if (!args.password || !(err instanceof MikoPbxError)) throw err;
+              // A PBX error may echo values sent in the request. Keep the status for diagnosis.
+              const status = err.status ? ` (HTTP ${err.status})` : "";
+              throw new InputError(`MikoPBX could not confirm SIP provider creation${status}. Check existing providers and the PBX configuration before retrying.`);
+            }
             const after = { id: created.id, ...plan };
             return {
               after,

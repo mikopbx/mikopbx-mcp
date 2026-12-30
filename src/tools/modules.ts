@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { MikoPbxError, type MikoPbxClient, type Query } from "../client.js";
+import type { Config } from "../config.js";
 import { knownVariant, MODULES, modulePermissionPath, probeModule, type ModuleId } from "../modules.js";
 import { InputError, ok, pbxDate, run } from "../util.js";
 import { limit, mapLimited, READ_ONLY, type Row } from "./common.js";
@@ -134,6 +135,8 @@ const offset = z.number().int().min(0).optional().describe("Rows to skip, for pa
 /** Pages of scored calls read at most when filtering by a score the module cannot filter by itself. */
 const SCORE_SCAN_PAGES = 5;
 const SCORE_SCAN_PAGE = 200;
+const TRANSCRIPT_SCAN_PAGE = 200;
+const TRANSCRIPT_SCAN_PAGES = 5;
 
 const VOICE_OUTCOMES = ["transferred", "callback", "completed", "caller_hangup", "fallback", "runtime_unavailable", "unknown"] as const;
 /** Outcomes where the agent did not finish the conversation itself. */
@@ -143,7 +146,7 @@ export function registerModuleTools(
   server: McpServer,
   client: MikoPbxClient,
   modules: ReadonlySet<ModuleId>,
-  pbxUrl: () => string,
+  activeProfile: () => Config,
 ): void {
   /**
    * GET a module resource on the PBX of this call. The edition that answers
@@ -152,9 +155,10 @@ export function registerModuleTools(
    */
   async function moduleGet<T>(id: ModuleId, path: string, query?: Query): Promise<T> {
     const info = MODULES[id];
-    let variant = knownVariant(pbxUrl(), id);
+    const config = activeProfile();
+    let variant = knownVariant(config, id);
     if (!variant) {
-      const probe = await probeModule(client, pbxUrl(), id);
+      const probe = await probeModule(client, config, id);
       if (probe.state === "not_installed") {
         throw new InputError(
           `The module "${info.title}" is not installed or is switched off on this PBX. ` +
@@ -290,15 +294,25 @@ export function registerModuleTools(
             500,
           );
           let candidates = history.filter((c) => (c.totalBillsec ?? 0) > 0);
+          let textScanIncomplete = false;
           if (args.text) {
-            const hits = await moduleGet<{ items?: Row[] }>("stt", "/call-transcripts", {
-              date_from: from,
-              date_to: to,
-              search: args.text,
-              limit: 200,
-            });
-            const ids = new Set((hits.items ?? []).map((i) => String(i.call_id ?? "")));
-            candidates = candidates.filter((c) => ids.has(c.linkedid));
+            const pending = new Set(candidates.map((c) => c.linkedid));
+            let scanned = 0;
+            for (let page = 0; page < TRANSCRIPT_SCAN_PAGES && pending.size; page++) {
+              const hits = await moduleGet<{ items?: Row[]; pagination?: Row }>("stt", "/call-transcripts", {
+                date_from: from,
+                date_to: to,
+                search: args.text,
+                limit: TRANSCRIPT_SCAN_PAGE,
+                offset: scanned,
+              });
+              const items = hits.items ?? [];
+              scanned += items.length;
+              for (const item of items) pending.delete(String(item.call_id ?? ""));
+              textScanIncomplete = Boolean(hits.pagination?.has_more) && pending.size > 0;
+              if (!textScanIncomplete || !items.length) break;
+            }
+            candidates = candidates.filter((c) => !pending.has(c.linkedid));
           }
           const shown = candidates.slice(off, off + lim);
           const calls = await mapLimited(shown, 5, async (call) => describe(call, call.linkedid, await summaryOf(call.linkedid)));
@@ -306,10 +320,10 @@ export function registerModuleTools(
             total: candidates.length,
             has_more: off + lim < candidates.length,
             calls,
-            note: !candidates.length
-              ? "No answered calls with this number in this period."
-              : truncated
-                ? "Only the newest 500 calls of the period were looked at; narrow the period to go further back."
+            note: truncated || textScanIncomplete
+              ? "Only part of the call history or transcript search was checked. Narrow the period for complete results."
+              : !candidates.length
+                ? "No calls match these filters."
                 : undefined,
           });
         }),
@@ -448,7 +462,7 @@ export function registerModuleTools(
             });
           }
 
-          // The module filters by band only, so calls are read worst first and the score is compared here.
+          // The upstream sort uses its own score, so a higher score cannot end the scan.
           const matched: Row[] = [];
           let scanned = 0;
           let exhausted = false;
@@ -457,24 +471,19 @@ export function registerModuleTools(
             const page = await moduleGet<Page>("supervisor", "/calls", {
               ...query,
               limit: SCORE_SCAN_PAGE,
-              offset: pageNo * SCORE_SCAN_PAGE,
+              offset: scanned,
             });
             periodInfo ??= page.period;
             const items = page.items ?? [];
             scanned += items.length;
-            let passedMax = false;
             for (const item of items) {
               const score = callScore(item);
               if (score === undefined) continue;
-              if (args.max_score !== undefined && score > args.max_score) {
-                passedMax = true;
-                continue;
-              }
+              if (args.max_score !== undefined && score > args.max_score) continue;
               if (args.min_score !== undefined && score < args.min_score) continue;
               matched.push(item);
             }
-            // Sorted worst first: once a page goes above max_score, later pages cannot match.
-            exhausted = !page.pagination?.has_more || items.length === 0 || (sort === "quality_asc" && passedMax);
+            exhausted = !page.pagination?.has_more || items.length === 0;
           }
           return ok({
             period: periodInfo,
@@ -677,8 +686,14 @@ export function registerModuleTools(
         run(async () => {
           const lim = args.limit ?? 20;
           const off = args.offset ?? 0;
+          const requested = [...new Set(args.outcomes)];
+          const outcomes = !args.unresolved ? requested : requested.length
+            ? requested.filter((outcome) => UNRESOLVED_OUTCOMES.includes(outcome))
+            : UNRESOLVED_OUTCOMES;
+          if (args.unresolved && !outcomes.length) {
+            return ok({ total: 0, has_more: false, calls: [], note: "The requested outcomes do not include an unresolved outcome." });
+          }
           const range = await unixPeriod(args.date_from, args.date_to);
-          const outcomes = [...new Set([...(args.outcomes ?? []), ...(args.unresolved ? UNRESOLVED_OUTCOMES : [])])];
           const data = await moduleGet<{ items?: Row[]; total?: number }>("voice-agent", "/calls", {
             date_from: range.date_from,
             date_to: range.date_to,

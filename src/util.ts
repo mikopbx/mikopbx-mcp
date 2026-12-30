@@ -59,6 +59,26 @@ export function fitResponse(value: unknown, limit = responseLimit): string {
       };
       text = JSON.stringify(root);
     }
+    if (text.length > limit) {
+      const cutText: string[] = [];
+      for (const key of ["dialog", "transcript", "summary"]) {
+        const original = root[key];
+        if (typeof original !== "string" || original.length <= 64) continue;
+        cutText.push(key);
+        root._truncated = {
+          lists: cut,
+          text_fields: cutText,
+          hint: "Some text was cut. Raise MIKOPBX_MAX_RESPONSE_CHARS to see the full response.",
+        };
+        let shown = original;
+        do {
+          shown = shown.slice(0, Math.max(64, Math.floor(shown.length / 2)));
+          root[key] = shown;
+          text = JSON.stringify(root);
+        } while (text.length > limit && shown.length > 64);
+        if (text.length <= limit) break;
+      }
+    }
   }
   if (text.length <= limit) return text;
   return (
@@ -79,17 +99,15 @@ function isRecord(value: unknown): value is Json {
  */
 export function ok(value: unknown): CallToolResult {
   const pbx = currentPbx();
-  const tagged = pbx && isRecord(value) ? { pbx: pbx.name, ...value } : value;
+  const tagged = pbx && isRecord(value) ? { ...value, pbx: pbx.name } : value;
   const text = fitResponse(sanitize(tagged));
   const result: CallToolResult = { content: [{ type: "text", text }] };
   try {
     const parsed: unknown = JSON.parse(text);
     if (isRecord(parsed)) result.structuredContent = parsed;
   } catch {
-    // The response was cut in the middle of the JSON; say so in the typed result too.
-    result.structuredContent = {
-      _truncated: { hint: "The response was too long and was cut. Narrow the request or raise MIKOPBX_MAX_RESPONSE_CHARS." },
-    };
+    // The SDK validates successful results against the tool's output schema.
+    return fail("The response exceeds MIKOPBX_MAX_RESPONSE_CHARS. Narrow the request or raise the limit.");
   }
   return result;
 }

@@ -135,12 +135,11 @@ export function createServer(
 ): McpServer {
   setResponseLimit(config.maxResponseChars);
   const all = pbxList(config);
-  const modulesOn = !config.toolsets || config.toolsets.has("modules");
-  const modules: ReadonlySet<ModuleId> = !modulesOn
-    ? new Set()
-    : Array.isArray(config.modules)
-      ? new Set(config.modules as readonly ModuleId[])
-      : detected;
+  const configuredModules = config.modules === undefined || config.modules === "auto" ? undefined : config.modules;
+  const moduleProbes = !config.toolsets || config.toolsets.has("modules") ? configuredModules ?? MODULE_IDS : [];
+  const modules: ReadonlySet<ModuleId> = moduleProbes.length
+    ? configuredModules ? new Set(configuredModules) : detected
+    : new Set();
 
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
@@ -231,7 +230,7 @@ export function createServer(
         );
         const [permissions, probes] = await Promise.all([
           probeReadPaths(client, needs),
-          modulesOn ? probeModules(client, cfg.baseUrl, MODULE_IDS) : Promise.resolve([]),
+          probeModules(client, cfg, moduleProbes),
         ]);
         let version: string | undefined;
         try {
@@ -276,7 +275,7 @@ export function createServer(
           min_pbx_version: MIN_MIKOPBX_VERSION,
           reachable: true,
           auth_mode: client.authMode,
-          authenticated: permissions.readable.length > 0,
+          authenticated: permissions.readable.length > 0 || probes.some((probe) => probe.state === "available") || Boolean(version),
           permissions,
           how_to_fix:
             permissions.not_readable.length && client.authMode === "api-key"
@@ -294,7 +293,7 @@ export function createServer(
           logs_right_needed: cfg.allowLogs
             ? "read_pbx_log needs 'write' on /api/v3/syslog."
             : undefined,
-          modules: modulesOn ? moduleReports : undefined,
+          modules: moduleProbes.length ? moduleReports : undefined,
         });
       }),
   );
@@ -309,7 +308,7 @@ export function createServer(
   if (all.some((c) => c.allowRecordings)) registerRecordingTools(server, client, () => activeConfig(config).baseUrl);
   if (all.some((c) => c.allowLogs)) registerLogTools(server, client);
   if (writeAreas.size) registerWriteTools(server, client, writeAreas, audit);
-  if (modules.size) registerModuleTools(server, client, modules, () => activeConfig(config).baseUrl);
+  if (modules.size) registerModuleTools(server, client, modules, () => activeConfig(config));
   registerPrompts(server, (tool) => registered.has(tool));
   return server;
 }

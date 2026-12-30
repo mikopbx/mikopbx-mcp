@@ -174,6 +174,20 @@ describe("module tools registration", () => {
     const res = await call("check_connection");
     expect(res.json.modules[0].note).toContain("Restart");
   });
+
+  it("does not query disabled modules and recognizes module-only credentials", async () => {
+    const route = withModules((req) => req.path === STT ? json({ items: [] }) : undefined);
+    const off = await connect({ ...pbx(), modules: [] }, route);
+    expect((await off.call("check_connection")).json.modules).toBeUndefined();
+    expect(off.requests.some((req) => req.path.startsWith("/module-"))).toBe(false);
+
+    const restricted = await connect({ ...pbx(), toolsets: new Set(["modules"]), modules: ["stt"] }, route);
+    expect((await restricted.call("check_connection")).json).toMatchObject({
+      authenticated: true,
+      modules: [{ state: "available", edition: "ModuleLocalSpeechToText" }],
+    });
+    expect(restricted.requests.filter((req) => req.path.startsWith("/module-")).map((req) => req.path)).toEqual([STT]);
+  });
 });
 
 describe("call transcripts", () => {
@@ -216,6 +230,19 @@ describe("call transcripts", () => {
     expect(res.json.calls.some((c: any) => c.has_transcript === false)).toBe(true);
   });
 
+  it("checks later transcript pages for a caller and search term", async () => {
+    const route = stt((req) => {
+      if (req.path !== STT || req.query.search !== "refund") return undefined;
+      return req.query.offset === "0"
+        ? json({ items: [{ call_id: "unrelated" }], pagination: { has_more: true } })
+        : json({ items: [{ call_id: "mikopbx-1797310800.5" }], pagination: { has_more: false } });
+    });
+    const { call, requests } = await connect(pbx(), route, ["stt"]);
+    const res = await call("find_call_transcripts", { number: "9161234567", text: "refund" });
+    expect(res.json.calls).toMatchObject([{ linkedid: "mikopbx-1797310800.5" }]);
+    expect(requests.filter((r) => r.query.search === "refund").map((r) => r.query.offset)).toEqual(["0", "1"]);
+  });
+
   it("reads one transcript", async () => {
     const dialog = {
       call_id: "mikopbx-1797310800.5",
@@ -242,6 +269,18 @@ describe("call transcripts", () => {
       { at_sec: 1, speaker: "Brown Brandon", text: "Hello" },
       { at_sec: 5, speaker: "client", text: "I want a refund" },
     ]);
+  });
+
+  it("returns a long transcript with valid structured content", async () => {
+    const route = stt((req) =>
+      req.path === `${STT}/mikopbx-1797310800.5:dialog` ? json({ text: 'A "line"\n'.repeat(1000) }) : undefined,
+    );
+    const { call } = await connect({ ...pbx(), maxResponseChars: 2000 }, route, ["stt"]);
+    const res = await call("get_call_transcript", { linkedid: "mikopbx-1797310800.5" });
+    expect(res.isError).toBe(false);
+    expect(res.structured).toEqual(res.json);
+    expect(res.json._truncated.text_fields).toEqual(["dialog"]);
+    expect(res.text.length).toBeLessThanOrEqual(2000);
   });
 
   it("explains a call without a transcript", async () => {
@@ -287,7 +326,7 @@ describe("quality scores", () => {
     expect(res.text).not.toContain("token_usage\":900");
   });
 
-  it("filters by score itself, worst first, and stops when the scores pass the limit", async () => {
+  it("finds qualifying scores on later pages even after a higher score", async () => {
     const first = Array.from({ length: 200 }, (_, i) => scored(i + 1, i < 3 ? 40 + i : 59));
     const second = [scored(201, 60), scored(202, null), scored(203, 75)];
     const { call, requests } = await connect(
@@ -295,17 +334,17 @@ describe("quality scores", () => {
       withModules((req) => {
         if (req.path !== `${SUP}/calls`) return undefined;
         if (req.query.limit === "1") return page([]);
-        return req.query.offset === "0" ? page(first, true) : req.query.offset === "200" ? page(second, true) : page([scored(999, 99)], true);
+        return req.query.offset === "0" ? page(first, true) : req.query.offset === "200" ? page(second, true) : page([scored(204, 58)]);
       }),
       ["supervisor"],
     );
     const res = await call("list_scored_calls", { max_score: 60, date_from: "2026-12-14", date_to: "2026-12-20", limit: 5 });
     expect(res.isError).toBe(false);
     const pages = requests.filter((r) => r.path === `${SUP}/calls` && r.query.limit === "200");
-    expect(pages.map((r) => r.query.offset)).toEqual(["0", "200"]);
+    expect(pages.map((r) => r.query.offset)).toEqual(["0", "200", "203"]);
     expect(pages[0]!.query).toMatchObject({ sort: "quality_asc", date_from: "2026-12-14", date_to: "2026-12-20" });
     expect(pages[0]!.query.period).toBeUndefined();
-    expect(res.json).toMatchObject({ total: 201, has_more: true, calls_scanned: 203 });
+    expect(res.json).toMatchObject({ total: 202, has_more: true, calls_scanned: 204 });
     expect(res.json.calls.map((c: any) => c.quality_score)).toEqual([40, 41, 42, 59, 59]);
     expect(res.json.note).toBeUndefined();
   });
@@ -332,6 +371,19 @@ describe("quality scores", () => {
     await call("list_scored_calls", {});
     // Found once, then remembered: the local edition is not asked again.
     expect(requests.filter((r) => r.path === `${SUP}/calls`)).toHaveLength(1);
+  });
+
+  it("finds editions independently for profiles at the same URL", async () => {
+    const url = pbx();
+    const local = { ...baseConfig, ...url, name: "local", apiKey: "local-key" };
+    const cloud = { ...baseConfig, ...url, name: "cloud", apiKey: "cloud-key" };
+    const { call } = await connect({ ...local, profiles: [local, cloud] }, withModules((req) => {
+      if (req.path === `${SUP}/calls`) return req.auth === "Bearer local-key" ? page([scored(1, 50)]) : DENIED;
+      if (req.path === `${CLOUD_SUP}/calls`) return req.auth === "Bearer cloud-key" ? page([scored(2, 60)]) : DENIED;
+    }), ["supervisor"]);
+    expect((await call("list_scored_calls", { pbx: "local" })).json.calls[0].id).toBe(1);
+    expect((await call("list_scored_calls", { pbx: "cloud" })).json.calls[0].id).toBe(2);
+    expect((await call("list_scored_calls", { pbx: "local" })).json.calls[0].id).toBe(1);
   });
 
   it("opens one evaluation", async () => {

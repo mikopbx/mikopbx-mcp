@@ -85,28 +85,27 @@ export interface ModuleProbe {
   error?: string;
 }
 
-/** Which edition of each module answers on a PBX; remembered per PBX address. */
-const variantCache = new Map<string, ModuleVariant>();
+/** Profiles at the same address may grant access to different module editions. */
+const variantsByProfile = new WeakMap<Config, Map<ModuleId, ModuleVariant>>();
 
-const cacheKey = (baseUrl: string, id: ModuleId) => `${baseUrl}\n${id}`;
-
-export function rememberVariant(baseUrl: string, id: ModuleId, variant: ModuleVariant): void {
-  variantCache.set(cacheKey(baseUrl, id), variant);
-}
-
-export function knownVariant(baseUrl: string, id: ModuleId): ModuleVariant | undefined {
-  return variantCache.get(cacheKey(baseUrl, id));
+export function knownVariant(config: Config, id: ModuleId): ModuleVariant | undefined {
+  return variantsByProfile.get(config)?.get(id);
 }
 
 /** Ask one PBX whether a module answers. Never throws. */
-export async function probeModule(client: MikoPbxClient, baseUrl: string, id: ModuleId): Promise<ModuleProbe> {
+export async function probeModule(client: MikoPbxClient, config: Config, id: ModuleId): Promise<ModuleProbe> {
   const info = MODULES[id];
   let denied = false;
   let failure: string | undefined;
   for (const variant of info.variants) {
     try {
       await client.get(variant.prefix + info.resources[0]!, info.probeQuery);
-      rememberVariant(baseUrl, id, variant);
+      let cache = variantsByProfile.get(config);
+      if (!cache) {
+        cache = new Map();
+        variantsByProfile.set(config, cache);
+      }
+      cache.set(id, variant);
       return { id, state: "available", variant };
     } catch (err) {
       const status = err instanceof MikoPbxError ? err.status : 0;
@@ -114,16 +113,17 @@ export async function probeModule(client: MikoPbxClient, baseUrl: string, id: Mo
       else if (status !== 404) failure = (err as Error).message;
     }
   }
+  variantsByProfile.get(config)?.delete(id);
   if (denied) return { id, state: "no_access" };
   if (failure) return { id, state: "error", error: failure };
   return { id, state: "not_installed" };
 }
 
-export function probeModules(client: MikoPbxClient, baseUrl: string, ids: readonly ModuleId[] = MODULE_IDS): Promise<ModuleProbe[]> {
-  return Promise.all(ids.map((id) => probeModule(client, baseUrl, id)));
+export function probeModules(client: MikoPbxClient, config: Config, ids: readonly ModuleId[] = MODULE_IDS): Promise<ModuleProbe[]> {
+  return Promise.all(ids.map((id) => probeModule(client, config, id)));
 }
 
-/** Longest wait for the start-up probe, so an unreachable PBX does not delay the MCP handshake. */
+/** Per-request timeout during start-up discovery. */
 const DETECT_TIMEOUT_MS = 5000;
 
 /**
@@ -135,11 +135,11 @@ export async function detectModules(
   config: Config,
   makeClient: (cfg: Config) => MikoPbxClient = (cfg) => new MikoPbxClient(cfg),
 ): Promise<Set<ModuleId>> {
-  if (Array.isArray(config.modules)) return new Set(config.modules as readonly ModuleId[]);
   if (config.toolsets && !config.toolsets.has("modules")) return new Set();
+  if (config.modules !== undefined && config.modules !== "auto") return new Set(config.modules);
   const found = new Set<ModuleId>();
   await Promise.all(
-    (config.profiles ?? [config]).map(async (cfg) => {
+    (config.profiles && config.profiles.length > 1 ? config.profiles : [config]).map(async (cfg) => {
       const client = makeClient({ ...cfg, timeoutMs: Math.min(cfg.timeoutMs, DETECT_TIMEOUT_MS) });
       try {
         await client.get("/system:ping");
@@ -147,7 +147,7 @@ export async function detectModules(
         // Not reachable: do not spend a timeout on every module as well.
         if (!(err instanceof MikoPbxError) || err.status === 0) return;
       }
-      for (const probe of await probeModules(client, cfg.baseUrl)) {
+      for (const probe of await probeModules(client, cfg)) {
         if (probe.state === "available") found.add(probe.id);
       }
     }),

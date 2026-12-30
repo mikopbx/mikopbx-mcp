@@ -260,6 +260,17 @@ describe("create_sip_provider", () => {
     expect(writes(requests)).toEqual([]);
   });
 
+  it("keeps PBX error messages with SIP credentials out of responses and audit", async () => {
+    const refusal = { status: 422, body: JSON.stringify({ result: false, messages: { error: [`Invalid secret: ${args.password}`] } }) };
+    const { call, changes } = await connect(ALL_WRITE, pbx((req) => req.method === "POST" ? refusal : undefined));
+    const res = await call("create_sip_provider", args);
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("HTTP 422");
+    expect(res.text).not.toContain(args.password);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).not.toContain(args.password);
+  });
+
   it("refuses a second provider with the same server and login", async () => {
     const { call, requests } = await connect(ALL_WRITE, pbx());
     const res = await call("create_sip_provider", { ...args, host: "DEMO.askozia.ru", username: "SIP-PROVIDER-122642725b9265fd7151c" });
@@ -323,6 +334,19 @@ describe("delete_employee", () => {
     expect(writes(requests).map((r) => `${r.method} ${(r as any).path}`)).toEqual(["DELETE /employees/114"]);
     expect(changes[0]).toContain('"tool":"delete_employee"');
     expect(changes[0]).toContain('"result":"changed"');
+  });
+
+  it("shows the employee in dry run with a key limited to employees", async () => {
+    const denied = { status: 403, body: fixture("unauthorized") };
+    const { call, requests } = await connect(
+      { writeAreas: new Set(["employees"]) },
+      pbx((req) => req.path === "/call-queues" ? denied : undefined),
+    );
+    const res = await call("delete_employee", { number: "205", dry_run: true });
+    expect(res.json).toMatchObject({ dry_run: true, would_delete: { number: "205" } });
+    expect(res.json.would_leave_queues).toBeUndefined();
+    expect(res.json.queues_note).toContain("/api/v3/call-queues");
+    expect(writes(requests)).toEqual([]);
   });
 
   it("passes on why the PBX refused", async () => {
