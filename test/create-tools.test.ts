@@ -318,7 +318,7 @@ describe("delete_employee", () => {
     const res = await call("delete_employee", { number: "205", dry_run: true });
     expect(res.json).toMatchObject({
       dry_run: true,
-      would_delete: { id: 114, number: "205", name: "Ivan Petrov" },
+      would_delete: { id: "114", number: "205", name: "Ivan Petrov" },
       would_leave_queues: [{ queue: "2002", name: "Technical Support Department", members_left: 1 }],
     });
     expect(writes(requests)).toEqual([]);
